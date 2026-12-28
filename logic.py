@@ -37,6 +37,19 @@ def to_screen(x, y, region, margin=5):
     return region["left"] + x, region["top"] + y
 
 
+def capture_problem(region, area):
+    """Return what is wrong if the capture region isn't entirely inside the game's picture, else None.
+
+    area is the picture's (left, top, right, bottom) on the screen.
+    """
+    left, top, right, bottom = area
+    if (region["left"] >= left and region["top"] >= top and region["left"] + region["width"] <= right
+            and region["top"] + region["height"] <= bottom):
+        return None
+    return (f"MONITOR covers more than the game, whose picture is at left={left}, top={top}, "
+            f"width={right - left}, height={bottom - top}. Set MONITOR in config.py to match, or move the window back.")
+
+
 def is_low_health(frame, hp_pixel, red_threshold, red_margin):
     """True unless the pixel is bright and clearly red: an emptied bar can be grey or white.
 
@@ -199,8 +212,9 @@ class Engagement:
             self._current.engaged += now - self._last_now
         self._current, self._last_now = None, now
         self._ignored = [i for i in self._ignored if i[2] > now]
-        visible = self._follow("COMBAT", enemies, now) + self._follow("LOOT", loot, now)
+        # Before matching, or a detection could revive an expired track along with its old timer.
         self._tracks = [t for t in self._tracks if now - t.last_seen <= self.GAP]
+        visible = self._follow("COMBAT", enemies, now) + self._follow("LOOT", loot, now)
 
         if now < self._escape_until:
             return Choice()
@@ -311,9 +325,20 @@ class Explorer:
 
     def interrupted(self):
         """Walking stopped for a fight or pause. Keep the distance covered and restart the comparison."""
-        self._checkpoint = self.pos
+        self._keep_walk()
         self._picture = None
         self._compared_at = 0.0
+
+    def _keep_walk(self):
+        self._checkpoint = self.pos
+        self._new_visits = []  # cells counted since the checkpoint
+
+    def _undo_walk(self):
+        self.pos = self._checkpoint
+        for cell in self._new_visits:
+            self.visits[cell] -= 1
+            if not self.visits[cell]:
+                del self.visits[cell]
 
     def look(self, frame, now):
         """Returns True if the character is stuck; direction() then gives a new way to go."""
@@ -323,11 +348,11 @@ class Explorer:
         previous, self._picture, self._compared_at = self._picture, picture, now
         stuck = previous is not None and float(np.mean(cv2.absdiff(previous, picture))) < self.stuck_threshold
         if stuck:
-            self.pos = self._checkpoint
+            self._undo_walk()
             if self.heading is not None:
                 self.blocked.add((self._cell(self.pos), self.heading))
             self.heading = None
-        self._checkpoint = self.pos
+        self._keep_walk()
         return stuck
 
     def _cell(self, pos):
@@ -355,3 +380,4 @@ class Explorer:
         self.remaining -= seconds
         cell = self._cell(self.pos)
         self.visits[cell] = self.visits.get(cell, 0) + 1
+        self._new_visits.append(cell)

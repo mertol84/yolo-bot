@@ -8,7 +8,7 @@ Only use it on a game you own or have permission to automate. Combat and looting
 1. Make sure **Python 3.10+** is installed on Windows.
 2. Double-click **`run.bat`**.
    - On first run it creates a virtual environment, installs dependencies (`ultralytics`, `mss`, `opencv-python`, `pydirectinput`, `keyboard`), and launches `bot.py`.
-3. Switch to your game window (use **Windowed** or **Borderless** mode).
+3. Click into your game window (use **Windowed** or **Borderless** mode), wait a second and press **F8** to confirm it. Set `GAME_WINDOW_TITLE` in `config.py` to skip this.
 4. Bot Controls:
    - Input is only sent while the game window is focused.
    - **F8**: Pause / Resume

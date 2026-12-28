@@ -1,4 +1,5 @@
 import ctypes
+import threading
 import types
 
 import pytest
@@ -23,6 +24,10 @@ class FakeUser32:
         self.GetForegroundWindow = function(lambda: self.front)
         self.WindowFromPoint = function(lambda p: self.on_top.get((p.x, p.y), GAME + 1))  # a child of the game
         self.GetAncestor = function(lambda h, flag: GAME if h.value == GAME + 1 else h.value)
+
+    def GetCursorPos(self, point):
+        point._obj.x, point._obj.y = 640, 360
+        return 1
 
     def GetWindowTextLengthW(self, handle):
         return len(self.windows[handle.value][0])
@@ -122,3 +127,40 @@ def test_holding_a_key_acts_once(press):
 def test_missed_release_does_not_block_the_key(press):
     assert press("down", 0) == 1
     assert press("down", 5) == 2
+
+
+def test_cursor_position(user32):
+    assert game_input.GameWindow().cursor() == (640, 360)
+
+
+def confirm_window(user32, clock, title, script):
+    """Run wait_for_window, calling script(tick, pause) on each 0.1 s wait. Returns (window, result, messages)."""
+    window, stop, pause, messages, ticks = game_input.GameWindow(title), threading.Event(), threading.Event(), [], []
+
+    def wait(seconds):
+        clock.t += seconds
+        ticks.append(1)
+        if len(ticks) > 100:
+            stop.set()
+        script(len(ticks), pause)
+    stop.wait = wait
+    return window, game_input.wait_for_window(window, stop, pause, messages.append), messages
+
+
+def test_untitled_window_needs_confirmation(user32, clock):
+    def script(tick, pause):
+        user32.front = BROWSER if tick < 30 else GAME
+        if tick in (32, 60):  # the first press comes too soon after switching windows
+            pause.clear()
+    window, title, messages = confirm_window(user32, clock, "", script)
+    assert title == "My ARPG" and window.hwnd == GAME and len(messages) == 2
+
+
+def test_unconfirmed_window_is_never_used(user32, clock):
+    user32.front = BROWSER
+    assert confirm_window(user32, clock, "", lambda tick, pause: None)[1] is None
+
+
+def test_titled_window_needs_no_confirmation(user32, clock):
+    user32.front = GAME
+    assert confirm_window(user32, clock, "my arpg", lambda tick, pause: None)[1] == "My ARPG"

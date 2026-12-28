@@ -3,12 +3,13 @@
 # ==============================================================================
 # SCREEN & MODEL SETTINGS
 # ==============================================================================
-# Screen capture region (adjust to match your game window / monitor resolution)
+# Screen capture region (adjust to match your game window / monitor resolution).
+# It must lie entirely inside the game's picture, or the bot and capture.py wait and print the right values.
 MONITOR = {"top": 0, "left": 0, "width": 1920, "height": 1080}
 SCREEN_CENTER = (MONITOR["width"] // 2, MONITOR["height"] // 2)
 
-# Part of the game's window title, e.g. "My ARPG". Leave empty to lock onto whichever
-# window stays focused for a second after the 3-second countdown.
+# Part of the game's window title, e.g. "My ARPG". If empty, the bot asks you to
+# focus the game and confirm it with HOTKEY_TOGGLE_PAUSE. Set it before leaving the bot unattended.
 GAME_WINDOW_TITLE = ""
 
 # Path to your trained YOLO weights (falls back to 'yolo11n.pt' if not found)

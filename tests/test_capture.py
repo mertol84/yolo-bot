@@ -2,6 +2,7 @@ import sys
 import threading
 
 import numpy as np
+import pytest
 from conftest import FakeWindow
 
 import capture
@@ -19,7 +20,7 @@ class FakeScreen:
 
 
 def test_capture_stops_when_the_game_closes(monkeypatch, tmp_path, capsys):
-    window = FakeWindow()
+    window = FakeWindow("Game")
 
     class FastEvent(threading.Event):
         def wait(self, timeout=None):
@@ -41,3 +42,34 @@ def test_capture_stops_when_the_game_closes(monkeypatch, tmp_path, capsys):
     assert not thread.is_alive()
     output = capsys.readouterr().out
     assert "game window has closed" in output and "Saved 1 screenshots" in output
+
+
+@pytest.mark.parametrize("moves_during_grab", [False, True])
+def test_capture_saves_nothing_outside_the_game(monkeypatch, tmp_path, capsys, moves_during_grab):
+    window, grabs, saved = FakeWindow("Game"), [], []
+    if not moves_during_grab:
+        window.area = (0, 0, 1280, 720)
+
+    class Screen(FakeScreen):
+        def grab(self, region):
+            grabs.append(region)
+            window.area = (400, 300, 2320, 1380)
+            return super().grab(region)
+
+    class CountingEvent(threading.Event):
+        waits = 0
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            window.alive = self.waits < 20
+            return super().wait(0.001)
+
+    monkeypatch.setattr(sys, "argv", ["capture.py", "--interval", "0"])
+    monkeypatch.setattr(capture, "__file__", str(tmp_path / "capture.py"))
+    monkeypatch.setattr(capture, "GameWindow", lambda title: window)
+    monkeypatch.setattr(capture.threading, "Event", CountingEvent)
+    monkeypatch.setattr(capture.mss, "mss", Screen)
+    monkeypatch.setattr(capture, "save_image", lambda *args: saved.append(args))
+    capture.main()
+    assert not saved and len(grabs) == moves_during_grab
+    assert capsys.readouterr().out.count("Not capturing. MONITOR covers") == 1

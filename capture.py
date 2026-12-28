@@ -1,16 +1,22 @@
 """Saves gameplay screenshots for labelling while you play. F8 = pause/resume, F9 = stop."""
 import argparse
+import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+
+# Before the other imports: some of them fail on other systems with a confusing error.
+if __name__ == "__main__" and sys.platform != "win32":
+    raise SystemExit("Capture only runs on Windows.")
 
 import keyboard
 import mss
 import numpy as np
 
 import config
-from game_input import GameWindow, on_key_press
+import logic
+from game_input import GameWindow, on_key_press, wait_for_window
 from session import save_image
 
 
@@ -27,23 +33,32 @@ def main():
     on_key_press(config.HOTKEY_TOGGLE_PAUSE, lambda: paused.clear() if paused.is_set() else paused.set())
 
     window = GameWindow(config.GAME_WINDOW_TITLE)
-    print("Click into your game window and stay there. Capture starts in about 4 seconds.")
-    stop.wait(3)
-    while not stop.is_set():
-        title = window.try_lock()
-        if title:
-            print(f"Capturing while '{title}' is focused.")
-            break
-        stop.wait(0.2)
+    title = wait_for_window(window, stop, paused, print)
+    if title:
+        print(f"Capturing while '{title}' is focused.")
+
+    def mismatch():
+        return logic.capture_problem(config.MONITOR, window.client_area())
 
     saved, next_shot = 0, time.monotonic()
+    previous = reported = None
     with mss.mss() as sct:
         while saved < args.count and not stop.is_set():
             if not window.exists():
                 print("\nThe game window has closed.")
                 break
-            if not paused.is_set() and window.focused() and time.monotonic() >= next_shot:
+            active = not paused.is_set() and window.focused()
+            problem = mismatch() if active else None
+            if problem and problem == previous and problem != reported:  # settled, not still being dragged
+                print(f"\nNot capturing. {problem}")
+                reported = problem
+            elif active and not problem:
+                reported = None
+            previous = problem
+            if active and not problem and time.monotonic() >= next_shot:
                 frame = np.array(sct.grab(config.MONITOR))[:, :, :3]
+                if not window.focused() or mismatch():  # changed during the grab
+                    continue
                 if save_image(out / f"{datetime.now():%Y%m%d_%H%M%S_%f}.png", frame):
                     saved += 1
                     print(f"\r{saved}/{args.count}", end="", flush=True)

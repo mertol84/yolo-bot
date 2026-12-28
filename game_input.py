@@ -1,11 +1,13 @@
 """Keyboard/mouse output that only reaches the game window, plus window focus tracking."""
 import ctypes
+import math
 import time
 from ctypes import wintypes
 
 import keyboard
 
-from logic import to_screen
+import config
+from logic import capture_problem, to_screen
 
 CONSOLE_TITLE = "ARPG YOLO Playtester Bot"
 DEBUG_TITLE = "ARPG Bot Debug"
@@ -33,6 +35,31 @@ def on_key_press(key, action):
             action()
 
     keyboard.hook_key(key, handle)
+
+
+def wait_for_window(window, stop_event, pause_event, say):
+    """Lock onto the game and return its title, or None if stopped first.
+
+    Without a configured title any window could be the game, so the user has to confirm it: this
+    sets pause_event and only accepts the focused window once the pause hotkey clears it.
+    """
+    confirm = not window.title
+    if confirm:
+        pause_event.set()
+        say("GAME_WINDOW_TITLE is not set. Click into your game window, wait a second, then press "
+            f"{config.HOTKEY_TOGGLE_PAUSE.upper()} to confirm it and start.")
+    else:
+        say(f"Waiting for a window with '{window.title}' in its title. Click into your game and stay there.")
+    while not stop_event.is_set():
+        confirmed = not confirm or not pause_event.is_set()  # read first: the window must be stable at the press
+        title = window.try_lock()
+        if title and confirmed:
+            return title
+        if confirm and confirmed:
+            pause_event.set()
+            say("That window can't be used, or wasn't focused for a full second. Click into the game and try again.")
+        stop_event.wait(0.1)
+    return None
 
 
 class GameWindow:
@@ -104,6 +131,11 @@ class GameWindow:
         hit = self.user32.WindowFromPoint(wintypes.POINT(x, y))  # another window may be on top
         return bool(hit) and self.user32.GetAncestor(ctypes.c_void_p(hit), 2) == self.hwnd  # 2 = GA_ROOT
 
+    def cursor(self):
+        """Where the mouse pointer really is on the screen, or None if Windows won't say."""
+        point = wintypes.POINT()
+        return (point.x, point.y) if self.user32.GetCursorPos(ctypes.byref(point)) else None
+
     def exists(self):
         return self.hwnd is not None and bool(self.user32.IsWindow(ctypes.c_void_p(self.hwnd)))
 
@@ -112,9 +144,12 @@ class GameWindow:
 
 
 class GameInput:
-    """Every action is skipped (returning False) if stopped, paused or the game lost focus."""
+    """Every action is skipped (returning False) if stopped, paused, or the game lost focus or was moved
+    out from under the capture region. This is checked again before every single key or button press.
+    """
 
     CLICK_HOLD = 0.03
+    MAX_DRIFT = 10  # pixels the pointer may be from where move_to() put it
 
     def __init__(self, backend, window, stop_event, pause_event, region):
         self.backend = backend
@@ -122,11 +157,13 @@ class GameInput:
         self.stop_event = stop_event
         self.pause_event = pause_event
         self.region = region
+        self.aim = None  # screen point of the last move_to()
         self.held_keys = set()
         self.held_buttons = set()
 
     def ready(self):
-        return not self.stop_event.is_set() and not self.pause_event.is_set() and self.window.focused()
+        return (not self.stop_event.is_set() and not self.pause_event.is_set() and self.window.focused()
+                and capture_problem(self.region, self.window.client_area()) is None)
 
     def wait(self, seconds):
         """Sleep, but return False straight away if stopped, paused or unfocused."""
@@ -145,11 +182,27 @@ class GameInput:
     def move_to(self, x, y):
         if not self.ready() or not self.in_game(x, y):
             return False
-        self.backend.moveTo(*to_screen(x, y, self.region))
+        self.aim = to_screen(x, y, self.region)
+        self.backend.moveTo(*self.aim)
+        return True
+
+    def _pointer_on_target(self):
+        """False if the user moved the mouse since move_to(), or another window now covers that point."""
+        cursor = self.window.cursor()
+        return (cursor is not None and self.aim is not None and math.dist(cursor, self.aim) <= self.MAX_DRIFT
+                and self.window.contains(*cursor))
+
+    def _key_down(self, key):
+        """The only place keys are pressed. Callers must release_all() afterwards."""
+        if not self.ready():
+            return False
+        self.held_keys.add(key)
+        self.backend.keyDown(key)
         return True
 
     def click(self, button):
-        if not self.ready():
+        """Click where move_to() left the pointer. Returns whether the button was pressed."""
+        if not self._pointer_on_target() or not self.ready():
             return False
         self.held_buttons.add(button)
         try:
@@ -165,29 +218,25 @@ class GameInput:
             return False
         if with_key is None:
             return self.click(button)
-        self.held_keys.add(with_key)
         try:
-            self.backend.keyDown(with_key)
-            return self.wait(self.CLICK_HOLD) and self.click(button)
+            return self._key_down(with_key) and self.wait(self.CLICK_HOLD) and self.click(button)
         finally:
             self.release_all()
 
     def press(self, key):
         """Returns whether the key was sent, even if the short hold was cut off."""
-        if not self.ready():
-            return False
-        self.hold([key], self.CLICK_HOLD)
-        return True
+        try:
+            sent = self._key_down(key)
+            if sent:
+                self.wait(self.CLICK_HOLD)
+            return sent
+        finally:
+            self.release_all()
 
     def hold(self, keys, seconds):
         """Returns whether the keys were held for the full time."""
-        if not self.ready():
-            return False
         try:
-            for key in keys:
-                self.held_keys.add(key)
-                self.backend.keyDown(key)
-            return self.wait(seconds)
+            return all(self._key_down(key) for key in keys) and self.wait(seconds)
         finally:
             self.release_all()
 

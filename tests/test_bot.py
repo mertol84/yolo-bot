@@ -1,6 +1,9 @@
 import json
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -216,9 +219,9 @@ def test_loading_screen_clears_the_map_but_pausing_does_not(bot, frame):
     assert not bot.explorer.visits and bot.explorer.pos == (0.0, 0.0)
 
 
-def test_objects_outside_the_game_window_are_ignored(bot, pdi, frame):
-    bot.window.area = (0, 0, 1280, 720)
-    bot.model.found = [(1, 1500, 300)]  # an "item" in a browser beside the game
+def test_objects_outside_the_game_window_are_ignored(bot, pdi, frame, monkeypatch):
+    monkeypatch.setattr(bot.window, "contains", lambda x, y: x < 1280)  # a browser covers the rest
+    bot.model.found = [(1, 1500, 300)]  # an "item" in the browser
     bot.step(frame)
     assert bot.state == "EXPLORE"
     assert not bot.input.click_at(1500, 300, "left") and ("move", 1500, 300) not in pdi.calls
@@ -256,10 +259,117 @@ def test_closed_debug_window_stays_closed(bot, frame, monkeypatch):
     assert len(shown) == 2 and bot.debug_pos is None
 
 
-def test_warns_if_capture_area_is_larger_than_the_game(bot):
-    log = bot.session.dir / "bot.log"
-    bot.check_capture_area()
-    assert "MONITOR covers" not in log.read_text()
-    bot.window.area = (0, 0, 1280, 720)
-    bot.check_capture_area()
-    assert "MONITOR covers" in log.read_text()
+def after(monkeypatch, pdi, name, action):
+    """Run action right after the backend's next call to name."""
+    original = getattr(pdi, name)
+
+    def wrapper(*args, **kwargs):
+        original(*args, **kwargs)
+        action()
+    monkeypatch.setattr(pdi, name, wrapper)
+
+
+def test_kill_switch_between_keys_stops_the_rest(bot, pdi, monkeypatch):
+    after(monkeypatch, pdi, "keyDown", bot.stop)
+    assert not bot.input.hold(["w", "d", "space"], 1)
+    assert pdi.keys() == ["w"] and pdi.nothing_held()
+
+
+def test_kill_switch_after_moving_the_cursor_sends_nothing_more(bot, pdi, monkeypatch):
+    after(monkeypatch, pdi, "moveTo", bot.stop)
+    assert not bot.input.click_at(500, 500, "left", with_key="altleft")
+    assert pdi.calls == [("move", 500, 500)]
+
+
+def test_no_click_if_the_point_gets_covered_or_the_cursor_drifts(bot, pdi, monkeypatch):
+    def cover():
+        monkeypatch.setattr(bot.window, "contains", lambda x, y: False)
+    with monkeypatch.context() as patch:
+        after(patch, pdi, "moveTo", cover)
+        assert not bot.input.click_at(500, 500, "left")
+    monkeypatch.undo()
+    bot.window.pointer = (700, 500)
+    assert not bot.input.click_at(500, 500, "left")
+    assert not [c for c in pdi.calls if c[0] == "mdown"]
+    bot.window.pointer = (503, 500)
+    assert bot.input.click_at(500, 500, "left")
+
+
+ENEMY = logic.Detection(990, 490, 1010, 510, 0.9, "enemy")
+
+
+def test_secondary_attack_is_skipped_under_an_overlay(bot, pdi, monkeypatch):
+    after(monkeypatch, pdi, "mouseUp", lambda: setattr(bot.window, "contains", lambda x, y: False))
+    bot.fight(ENEMY, 10)
+    assert [c for c in pdi.calls if c[0] == "mdown"] == [("mdown", config.MOUSE_SKILL_1)]
+    assert bot.last_skill2_time == 0
+
+
+def test_failed_actions_do_not_use_up_cooldowns(bot, pdi, monkeypatch):
+    monkeypatch.setattr(config, "UTILITY_FLASK_COOLDOWNS", {"2": 5})
+    monkeypatch.setattr(config, "SKILL_SWAP_INTERVAL", 5)
+
+    def lose_focus():
+        bot.window.has_focus = False
+    with monkeypatch.context() as patch:
+        after(patch, pdi, "mouseUp", lose_focus)
+        bot.fight(ENEMY, 10)
+    assert (bot.last_skill2_time, bot.last_rotation_time, bot.last_swap_time) == (0, 0, 0)
+    assert bot.skill_index == 0 and bot.last_flask == {}
+    bot.window.has_focus = True
+    bot.fight(ENEMY, 11)
+    assert (bot.last_skill2_time, bot.last_rotation_time, bot.last_swap_time) == (11, 11, 11)
+    assert bot.skill_index == 1 and bot.last_flask == {"2": 11}
+
+
+def test_press_reports_focus_lost_before_the_key(bot, pdi, monkeypatch):
+    answers = iter([True, False])
+    monkeypatch.setattr(bot.window, "focused", lambda: next(answers, False))
+    assert bot.input.press("q") == (pdi.keys() == ["q"])
+    assert not bot.input.press("q")
+
+
+def test_capture_larger_than_the_game_is_suspended(runnable, pdi, monkeypatch):
+    import bot as module
+    grabs = []
+    screen = FakeScreen(np.full((1080, 1920, 3), 130, np.uint8))  # grey desktop: would read as low health
+    screen.grab = lambda region: grabs.append(region)
+    monkeypatch.setattr(module.mss, "mss", lambda: screen)
+    runnable.window.area = (0, 0, 1280, 720)
+    threading.Timer(0.5, runnable.stop).start()
+    runnable.run()
+    assert not grabs and pdi.calls == [] and not list(runnable.session.dir.glob("*.png"))
+    assert summary(runnable)["events"] == {"capture_mismatch": 1}
+    assert "width=1280, height=720" in (runnable.session.dir / "bot.log").read_text()
+
+
+def test_window_moved_during_a_grab_discards_the_frame(runnable, pdi, monkeypatch):
+    import bot as module
+    desktop = np.full((1080, 1920, 3), 130, np.uint8)
+    screen = FakeScreen(desktop)
+    original = screen.grab
+
+    def grab(region):
+        runnable.window.area = (400, 300, 2320, 1380)
+        return original(region)
+    screen.grab = grab
+    monkeypatch.setattr(module.mss, "mss", lambda: screen)
+    threading.Timer(0.5, runnable.stop).start()
+    runnable.run()
+    assert pdi.calls == [] and summary(runnable)["frames"] == 0
+    assert not list(runnable.session.dir.glob("*.png"))
+
+
+def test_window_moved_while_deciding_sends_no_flask(bot, pdi, frame):
+    bot.window.area = (400, 300, 2320, 1380)
+    bot.act("HEAL", None, frame, 0)
+    assert pdi.calls == [] and bot.session.events["heal"] == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="checks the message on other systems")
+@pytest.mark.parametrize("script", ["bot.py", "capture.py"])
+def test_other_systems_get_a_clear_message(script):
+    # -S hides site-packages, so any third-party import before the check would fail.
+    path = Path(__file__).resolve().parents[1] / script
+    result = subprocess.run([sys.executable, "-S", str(path)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and "only runs on Windows" in result.stderr and "Traceback" not in result.stderr

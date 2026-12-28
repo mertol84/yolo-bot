@@ -53,7 +53,9 @@ sys.modules["ultralytics"] = types.SimpleNamespace(YOLO=None)
 
 class FakeWindow:
     def __init__(self, title=""):
+        self.title = title
         self.has_focus = True
+        self.pointer = None  # set to override where the last moveTo() left it
         self.alive = True
         self.area = (0, 0, 3000, 2000)
 
@@ -65,6 +67,10 @@ class FakeWindow:
 
     def focused(self):
         return self.has_focus
+
+    def cursor(self):
+        moves = [c[1:] for c in backend.calls if c[0] == "move"]
+        return self.pointer or (moves[-1] if moves else (0, 0))
 
     def client_area(self):
         return self.area

@@ -254,3 +254,31 @@ def test_hotkeys_must_be_single_keys():
     bad = types.SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
     bad.HOTKEY_KILL_SWITCH = "ctrl+f9"
     assert len(logic.validate_config(bad)) == 1
+
+
+def test_expired_track_is_not_revived_by_a_matching_detection():
+    e = engagement()
+    play(e, 0, 3.25, lambda i: ([], [target(900, "loot")]))  # last seen at 3.0
+    assert e.choose([], [], 4.9).state is None
+    assert not gave_up_at(play(e, 5.1, 3.5, lambda i: ([], [target(900, "loot")])))
+
+
+def test_walk_into_a_wall_leaves_no_visits():
+    e = explorer()
+    walk(e, 0, 2.25)  # the comparison at 2.0 confirms the first 2 s
+    e.interrupted()
+    before, pos = dict(e.visits), e.pos
+    assert before
+    e.look(picture(50), 10)
+    e.direction()
+    e.walked(2)
+    assert e.visits != before
+    assert e.look(picture(50), 12)
+    assert e.visits == before and e.pos == pos
+
+
+def test_capture_region_must_be_inside_the_game():
+    assert logic.capture_problem(REGION, (300, 100, 1580, 820)) is None
+    assert logic.capture_problem(REGION, (0, 0, 2560, 1440)) is None
+    for area in ((301, 100, 1581, 820), (300, 100, 1580, 819), (0, 0, 0, 0)):
+        assert "MONITOR covers" in logic.capture_problem(REGION, area)

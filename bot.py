@@ -4,6 +4,10 @@ import threading
 import time
 from pathlib import Path
 
+# Before the other imports: some of them fail on other systems with a confusing error.
+if __name__ == "__main__" and sys.platform != "win32":
+    raise SystemExit("This bot only runs on Windows.")
+
 import cv2
 import keyboard
 import mss
@@ -13,7 +17,7 @@ from ultralytics import YOLO
 
 import config
 import logic
-from game_input import DEBUG_TITLE, GameInput, GameWindow, on_key_press
+from game_input import DEBUG_TITLE, GameInput, GameWindow, on_key_press, wait_for_window
 from session import Session
 
 # Reduce pydirectinput default delay for faster ARPG reactions
@@ -179,19 +183,19 @@ class ARPGBot:
         if not self.input.click_at(*target.center, config.MOUSE_SKILL_1):
             return
         if now - self.last_skill2_time > config.SKILL_2_COOLDOWN:
-            self.input.click(config.MOUSE_SKILL_2)
-            self.last_skill2_time = now
+            if self.input.click(config.MOUSE_SKILL_2):
+                self.last_skill2_time = now
         if self.skill_keys and now - self.last_rotation_time > config.SKILL_ROTATION_COOLDOWN:
-            self.input.press(self.skill_keys[self.skill_index % len(self.skill_keys)])
-            self.skill_index += 1
-            self.last_rotation_time = now
+            if self.input.press(self.skill_keys[self.skill_index % len(self.skill_keys)]):
+                self.skill_index += 1
+                self.last_rotation_time = now
         for key, cooldown in config.UTILITY_FLASK_COOLDOWNS.items():
             if now - self.last_flask.get(key, 0.0) > cooldown:
-                self.input.press(key)
-                self.last_flask[key] = now
+                if self.input.press(key):
+                    self.last_flask[key] = now
         if config.SKILL_SWAP_INTERVAL and now - self.last_swap_time > config.SKILL_SWAP_INTERVAL:
-            self.input.press(config.KEY_SKILL_SWAP)
-            self.last_swap_time = now
+            if self.input.press(config.KEY_SKILL_SWAP):
+                self.last_swap_time = now
 
     def explore(self, dodge=False, duration=0.35):
         dx, dy = self.explorer.direction()
@@ -254,27 +258,18 @@ class ARPGBot:
                       config.MOVE_MODE, config.KEY_LIFE_FLASK, self.skill_keys)
         self.log.info("%s = pause/resume | %s = kill switch | mouse to the top-left screen corner = stop",
                       config.HOTKEY_TOGGLE_PAUSE.upper(), config.HOTKEY_KILL_SWITCH.upper())
-        self.log.info("Starting in 3 seconds. Click into your game window now and stay there.")
-        self.stop_event.wait(3)
-        warned = False
-        while not self.stop_event.is_set():
-            title = self.window.try_lock()
-            if title:
-                self.log.info("Locked onto window: '%s'. Input is only sent while it is focused.", title)
-                return
-            if not warned:
-                self.log.info("Waiting for the game window to be focused...")
-                warned = True
-            self.stop_event.wait(0.2)
+        title = wait_for_window(self.window, self.stop_event, self.pause_event, self.log.info)
+        if title:
+            self.log.info("Locked onto window: '%s'. Input is only sent while it is focused.", title)
 
-    def check_capture_area(self):
-        left, top, right, bottom = self.window.client_area()
-        region = config.MONITOR
-        if (region["left"] < left or region["top"] < top or region["left"] + region["width"] > right
-                or region["top"] + region["height"] > bottom):
-            self.log.warning("MONITOR covers more than the game, whose picture is at left=%d, top=%d, width=%d, "
-                             "height=%d. Anything outside it is ignored; set MONITOR to match.",
-                             left, top, right - left, bottom - top)
+    def idle_reason(self):
+        """Return (event, message) if the bot must not look at the screen or send input now, else None."""
+        if self.pause_event.is_set():
+            return "paused", None  # already logged by whatever paused it
+        if not self.window.focused():
+            return "focus_lost", "Game window lost focus: waiting, no input is sent."
+        problem = logic.capture_problem(config.MONITOR, self.window.client_area())
+        return ("capture_mismatch", f"Waiting, no input is sent. {problem}") if problem else None
 
     def step(self, frame):
         started = time.monotonic()
@@ -288,28 +283,32 @@ class ARPGBot:
         self.session.frame_done(self.state, time.monotonic() - started)
 
     def loop(self, sct):
-        was_idle = False
+        previous = reported = None
         while not self.stop_event.is_set():
             self.pump_debug_window()
-            if not self.input.ready():
-                if not was_idle:
+            reason = self.idle_reason()
+            if reason:
+                if not previous:
                     self.reset_tracking()
-                    was_idle = True
-                    if not self.pause_event.is_set() and not self.stop_event.is_set():
-                        self.session.event("focus_lost", "Game window lost focus: waiting, no input is sent.")
                 if not self.window.exists():
                     self.session.event("game_closed", "The game window has closed.", self.frame, logging.WARNING)
                     self.stop("game window closed")
+                elif reason == previous and reason != reported:  # settled, so dragging a window logs once
+                    if reason[1]:
+                        self.session.event(*reason, level=logging.WARNING)
+                    reported = reason
+                previous = reason
                 self.stop_event.wait(0.1)
                 continue
-            was_idle = False
-            self.step(np.array(sct.grab(config.MONITOR))[:, :, :3].copy())
+            previous = reported = None
+            frame = np.array(sct.grab(config.MONITOR))[:, :, :3].copy()
+            if not self.idle_reason():  # the window may have moved or lost focus during the grab
+                self.step(frame)
 
     def run(self):
         try:
             self.wait_for_game()
-            with mss.mss() as sct:
-                self.check_capture_area()  # after mss, which switches Windows to real pixel coordinates
+            with mss.mss() as sct:  # also switches Windows to real pixel coordinates, which loop() relies on
                 self.setup_debug_window(sct.monitors[1:])
                 self.loop(sct)
         except pydirectinput.FailSafeException:
@@ -329,6 +328,4 @@ class ARPGBot:
 
 
 if __name__ == "__main__":
-    if sys.platform != "win32":
-        raise SystemExit("This bot only runs on Windows.")
     ARPGBot().run()

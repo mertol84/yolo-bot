@@ -28,7 +28,7 @@ Before training your custom model, make sure the environment and hotkeys work.
 2. Double-click **`run.bat`**.
    - On the first run, it automatically creates a Python virtual environment (`venv`) and installs all libraries listed in `requirements.txt` (`ultralytics`, `mss`, `opencv-python`, `pydirectinput`, `numpy`, `keyboard`).
    - Because `weights/best.pt` does not exist yet, `bot.py` will automatically download `yolo11n.pt` as a fallback so you can test the loop immediately.
-3. You have **3 seconds** to click into your game window. The bot locks onto the first window that then stays focused for a second (check the title it prints), and only sends input while that window is focused. To make it wait for a specific window, set `GAME_WINDOW_TITLE` in `config.py`.
+3. Click into your game window, wait a second, then press **`F8`** to confirm it. The bot prints the title of the window it locked onto and only sends input while that window is focused. To skip the confirmation, set `GAME_WINDOW_TITLE` in `config.py`; do this before leaving the bot unattended.
 4. Test the safety controls:
    - Press **`F8`** to pause/resume the bot at any time.
    - Press **`F9`** to trigger the immediate kill switch.
@@ -67,7 +67,7 @@ These are the game's binds. The bot uses the movement, skill, life flask and pic
 | **UI** | Cursor lock toggle | `OPTIONS` |
 
 ### Things You Still Need to Adjust in `config.py`
-1. **Screen Resolution:** Set `MONITOR` to the area the game occupies. For a windowed game, `top` and `left` are where its picture starts on the screen. The main monitor is recommended:
+1. **Screen Resolution:** Set `MONITOR` to the area the game occupies. For a windowed game, `top` and `left` are where its picture starts on the screen. The area must lie entirely inside the game's picture; otherwise the bot and `capture.py` wait and print the values to use. The main monitor is recommended:
    ```python
    MONITOR = {"top": 0, "left": 0, "width": 1920, "height": 1080}
    ```
@@ -92,7 +92,7 @@ To recognize your game's specific art style, enemies, and loot drops, build a sm
 
 ### 1. Capture 100–200 Screenshots
 - Play through different areas, lighting conditions, enemy types, and combat effects.
-- Capture **100–200 PNG or JPG images**. The easiest way is the included script, which saves one every 3 seconds to `dataset/raw/` while you play (`F8` pauses, `F9` stops):
+- Capture **100–200 PNG or JPG images**. The easiest way is the included script, which saves one every 3 seconds to `dataset/raw/` while you play (`F8` confirms the game window, then pauses; `F9` stops):
   ```bat
   venv\Scripts\python.exe capture.py
   ```
@@ -162,7 +162,7 @@ Choose one with `--model`, for example `python train.py --model yolo11s.pt`:
    Loading custom model: weights/best.pt
    ```
    Also check for warnings about class names that don't match `config.py`; the bot ignores those objects.
-4. Switch to your game window within 3 seconds.
+4. Click into your game window, wait a second and press `F8` (no need for `F8` if `GAME_WINDOW_TITLE` is set).
 5. Afterwards, look in the newest folder in `logs/` for the log, summary and screenshots.
 
 ### How the State Machine Behaves
@@ -198,6 +198,7 @@ On every frame, `bot.py` evaluates priorities in this exact order. If the screen
 | CUDA Out of Memory during training | GPU VRAM limit exceeded | Run `python train.py --batch 8` (or `--batch 4`). |
 | Bot does nothing | Game window not focused, or the screen counts as a loading screen | Click into the game. In very dark areas, lower `DARK_SCREEN_THRESHOLD`. |
 | Bot pauses itself | Character died, or `HP_PIXEL` is wrong | Check the `low_hp_pause` screenshot in `logs/`, then press `F8`. |
-| Bot ignores objects or doesn't move in part of the screen | `MONITOR` is larger than the game window, or another window covers it | Set `MONITOR` to the values in the console warning, and move other windows away. |
+| Bot or `capture.py` waits and says `MONITOR covers more than the game` | `MONITOR` is larger than the game window, or the window was moved | Set `MONITOR` to the values in the message, or move the window back. |
+| Bot ignores objects or doesn't move in part of the screen | Another window covers that part of the game | Move other windows away. |
 | `no kernel image is available` | The PyTorch build doesn't support your graphics card | Run `install_gpu.bat` again; it tests the card and picks a matching build. |
 | Training uses the CPU despite an NVIDIA GPU | CPU-only PyTorch is installed | Run `install_gpu.bat`. |

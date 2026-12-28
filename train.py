@@ -1,4 +1,5 @@
 import argparse
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -21,13 +22,26 @@ def pick_device(requested):
 
 
 def install_weights(best, target):
-    """Copy the new model into place, keeping any previous one as a dated backup."""
+    """Put the new model in place, keeping any previous one as a dated backup.
+
+    Copies go to a temporary name first, so an interruption never leaves target missing or incomplete.
+    """
     target.parent.mkdir(exist_ok=True)
-    if target.exists():
-        backup = target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}")
-        target.rename(backup)
-        print(f"[INFO] Previous model kept as {backup}")
-    shutil.copy2(best, target)
+    staged = target.with_name(f"{target.stem}.partial{target.suffix}")  # YOLO needs the real suffix
+    try:
+        if target.exists():
+            backup = target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}")
+            shutil.copy2(target, staged)
+            os.replace(staged, backup)
+            print(f"[INFO] Previous model kept as {backup}")
+        shutil.copy2(best, staged)
+        try:
+            YOLO(str(staged))
+        except Exception as error:
+            raise SystemExit(f"The copy of {best} can't be loaded ({error!r}), so {target} was not changed.") from error
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
     print(f"[INFO] Training complete. Installed {target}")
 
 
