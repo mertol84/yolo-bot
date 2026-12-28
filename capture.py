@@ -39,6 +39,9 @@ def main():
     saved, next_shot = 0, time.monotonic()
     with mss.mss() as sct:
         while saved < args.count and not stop.is_set():
+            if not window.exists():
+                print("\nThe game window has closed.")
+                break
             if not paused.is_set() and window.focused() and time.monotonic() >= next_shot:
                 frame = np.array(sct.grab(config.MONITOR))[:, :, :3]
                 if save_image(out / f"{datetime.now():%Y%m%d_%H%M%S_%f}.png", frame):
