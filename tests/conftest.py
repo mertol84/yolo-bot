@@ -73,6 +73,9 @@ class FakeWindow:
         moves = [c[1:] for c in backend.calls if c[0] == "move"]
         return self.pointer or (moves[-1] if moves else (0, 0))
 
+    def key_is_up(self, key):
+        return backend.calls.count(("kdown", key)) <= backend.calls.count(("kup", key))
+
     def client_area(self):
         return self.area
 

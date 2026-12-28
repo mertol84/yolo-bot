@@ -22,6 +22,17 @@ def is_key(name):
     return isinstance(name, str) and bool(keyboard.key_to_scan_codes(name, False))
 
 
+def sent_key_codes(name):
+    """The Windows virtual key codes that keyboard.press() and release() send for this key."""
+    code = keyboard.key_to_scan_codes(name)[0]
+    if code == 541:  # Alt Gr is sent as Ctrl + Alt
+        return [0x11, 0x12]
+    # The library's own table, because Windows' differs for keys shared with the number pad. It is
+    # private, so check this against _send_event() in _winkeyboard.py before upgrading keyboard.
+    vk = keyboard._os_keyboard.scan_code_to_vk.get(code, 0) if code > 0 else -code
+    return [vk] if vk else []
+
+
 def on_key_press(key, action):
     """Call action once per physical press of key, whatever other keys are down.
 
@@ -80,6 +91,7 @@ class GameWindow:
         self.user32 = ctypes.windll.user32
         for function in ("GetForegroundWindow", "WindowFromPoint", "GetAncestor"):
             getattr(self.user32, function).restype = ctypes.c_void_p
+        self.user32.GetAsyncKeyState.restype = ctypes.c_short  # negative while the key is down
         kernel32 = ctypes.windll.kernel32
         kernel32.SetConsoleTitleW(CONSOLE_TITLE)
         kernel32.GetConsoleWindow.restype = ctypes.c_void_p
@@ -141,6 +153,15 @@ class GameWindow:
         point = wintypes.POINT()
         return (point.x, point.y) if self.user32.GetCursorPos(ctypes.byref(point)) else None
 
+    def key_is_up(self, key):
+        """Whether Windows says this key is up, or None if it can't be asked.
+
+        On another desktop, such as a UAC prompt or the lock screen, every key would read as up.
+        """
+        if not self.user32.GetForegroundWindow():
+            return None
+        return all(self.user32.GetAsyncKeyState(vk) >= 0 for vk in sent_key_codes(key))
+
     def exists(self):
         return self.hwnd is not None and bool(self.user32.IsWindow(ctypes.c_void_p(self.hwnd)))
 
@@ -158,6 +179,7 @@ class GameInput:
     CLICK_HOLD = 0.03
     MAX_DRIFT = 10  # pixels the pointer may be from where move_to() put it
     RELEASE_RETRY_DELAY = 0.05
+    FIRST_RETRY_DELAY = 0.005  # Windows may just need a moment to register the release
 
     def __init__(self, backend, window, stop_event, pause_event, region):
         self.backend = backend
@@ -273,7 +295,7 @@ class GameInput:
         try:
             for attempt in range(attempts):
                 if attempt:
-                    time.sleep(self.RELEASE_RETRY_DELAY)
+                    time.sleep(self.FIRST_RETRY_DELAY if attempt == 1 else self.RELEASE_RETRY_DELAY)
                 failures = self._release_once()
                 self.stuck = ", ".join(failures)
                 if not failures:
@@ -282,10 +304,17 @@ class GameInput:
             self.backend.FAILSAFE = failsafe
         return not self.stuck
 
+    def _release_key(self, key):
+        """keyboard.release() doesn't notice if Windows refuses, so check that the key really came up."""
+        keyboard.release(key)
+        up = self.window.key_is_up(key)
+        if not up:
+            raise OSError("still down" if up is False else "can't check whether it is up")
+
     def _release_once(self):
         """Try each held input once, whatever happens to the others. Returns descriptions of the failures."""
         failures = []
-        for held, kind, release in ((self.held_keys, "key", keyboard.release),
+        for held, kind, release in ((self.held_keys, "key", self._release_key),
                                     (self.held_buttons, "mouse button", lambda b: self.backend.mouseUp(button=b))):
             for name in sorted(held):
                 try:

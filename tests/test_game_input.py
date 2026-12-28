@@ -17,6 +17,7 @@ class FakeUser32:
     def __init__(self):
         self.front = CONSOLE
         self.on_top = {}  # points covered by another window
+        self.down = set()  # virtual key codes of the keys that are down
 
         # ctypes functions accept attributes such as restype; bound methods don't.
         def function(f):
@@ -24,6 +25,8 @@ class FakeUser32:
         self.GetForegroundWindow = function(lambda: self.front)
         self.WindowFromPoint = function(lambda p: self.on_top.get((p.x, p.y), GAME + 1))  # a child of the game
         self.GetAncestor = function(lambda h, flag: GAME if h.value == GAME + 1 else h.value)
+
+        self.GetAsyncKeyState = function(lambda vk: -32768 if vk in self.down else 1)  # 1 = pressed recently
 
     def GetCursorPos(self, point):
         point._obj.x, point._obj.y = 640, 360
@@ -170,3 +173,19 @@ def test_key_names():
     assert game_input.is_key("left alt")
     assert not game_input.is_key("altleft")  # pydirectinput's name for it
     assert not game_input.is_key(1)          # would be sent as scan code 1, which is ESC
+
+
+def test_key_state_uses_the_codes_that_were_sent(user32, monkeypatch):
+    codes = {"w": 17, "left alt": 56, "alt gr": 541, "media": -179, "odd": 999}
+    monkeypatch.setattr(game_input.keyboard, "key_to_scan_codes", lambda key: (codes[key], 1))
+    monkeypatch.setattr(game_input.keyboard, "_os_keyboard",
+                        types.SimpleNamespace(scan_code_to_vk={17: 0x57, 56: 0xA4}), raising=False)
+    window = game_input.GameWindow()
+    for key, vk in (("w", 0x57), ("left alt", 0xA4), ("alt gr", 0x12), ("media", 179)):
+        user32.down = set()
+        assert window.key_is_up(key) is True
+        user32.down = {vk}
+        assert window.key_is_up(key) is False
+    assert window.key_is_up("odd") is True  # the library has no code to send, so it never went down
+    user32.front = None  # a UAC prompt or the lock screen
+    assert window.key_is_up("w") is None

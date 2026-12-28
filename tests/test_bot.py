@@ -385,21 +385,24 @@ def test_other_systems_get_a_clear_message(script):
     assert result.returncode == 1 and "only runs on Windows" in result.stderr and "Traceback" not in result.stderr
 
 
-def fail_releases(monkeypatch, module, name, failures):
-    """Make the next `failures` calls to the module's function raise an error."""
+def fail_releases(monkeypatch, module, name, failures, silent=False):
+    """Make the next `failures` calls to the module's function raise an error, or silently do nothing."""
     original, calls = getattr(module, name), []
 
     def release(*args, **kwargs):
         calls.append(args or tuple(kwargs.values()))
         if len(calls) <= failures:
+            if silent:
+                return None
             raise OSError("failed")
         return original(*args, **kwargs)
     monkeypatch.setattr(module, name, release)
     return calls
 
 
-def test_failed_release_is_retried(bot, pdi, monkeypatch):
-    fail_releases(monkeypatch, keyboard, "release", 1)
+@pytest.mark.parametrize("silent", [False, True])
+def test_failed_release_is_retried(bot, pdi, monkeypatch, silent):
+    fail_releases(monkeypatch, keyboard, "release", 1, silent)
     assert bot.input.hold(["w", "d"], 0.01)
     assert pdi.nothing_held() and not bot.input.held_keys
 
@@ -429,6 +432,23 @@ def test_unreleased_key_is_remembered_and_blocks_input(bot, pdi, monkeypatch):
     assert bot.idle_reason() is None and bot.input.press("q")
 
 
+def test_release_that_windows_ignores_blocks_input(bot, pdi, monkeypatch):
+    with monkeypatch.context() as patch:
+        fail_releases(patch, keyboard, "release", 10 ** 9, silent=True)
+        assert not bot.input.hold(["w"], 0.01)
+        assert bot.input.held_keys == {"w"} and "still down" in bot.input.stuck
+        assert not bot.input.press("q")
+    assert bot.input.release_all() and bot.input.press("q")
+
+
+def test_release_that_cannot_be_checked_is_kept(bot, pdi, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(bot.window, "key_is_up", lambda key: None)  # e.g. a UAC prompt is showing
+        assert not bot.input.hold(["w"], 0.01)
+        assert bot.input.held_keys == {"w"} and "can't check" in bot.input.stuck
+    assert bot.input.release_all() and not bot.input.held_keys
+
+
 def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
     # Always one key, so that 12 failures last for 4 calls to release_all().
     monkeypatch.setattr(runnable, "move_character", lambda *args: runnable.input.hold(["d"], 0.05))
@@ -449,7 +469,8 @@ def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
     assert pdi.nothing_held()
 
 
-def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch):
+@pytest.mark.parametrize("silent", [False, True])
+def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch, silent):
     import bot as module
     cleaned = []
 
@@ -460,7 +481,7 @@ def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch
     monkeypatch.setattr(runnable.input, "RELEASE_RETRY_DELAY", 0)
     monkeypatch.setattr(module.keyboard, "unhook_all", unhook)
     monkeypatch.setattr(module.cv2, "destroyAllWindows", lambda: cleaned.append("windows"))
-    fail_releases(monkeypatch, keyboard, "release", 10 ** 9)
+    fail_releases(monkeypatch, keyboard, "release", 10 ** 9, silent)
     threading.Timer(0.3, runnable.stop).start()
     runnable.run()
     assert cleaned == ["hooks", "windows"]
