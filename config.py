@@ -25,7 +25,7 @@ BOSS_CLASSES = {"boss"}  # Subset of ENEMY_CLASSES that gets the longer BOSS_TIM
 
 # Health bar check pixel (y, x) in BGR format -> frame[y, x]
 # Adjust to a pixel inside your HP bar/orb (~30-40% mark) that is bright red when full
-HP_PIXEL = (950, 200)
+HP_PIXEL = (1320, 150)
 HP_RED_THRESHOLD = 100
 HP_RED_MARGIN = 40  # red must also beat green and blue by this much, or HP counts as low
 

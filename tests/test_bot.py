@@ -237,12 +237,13 @@ def test_objects_outside_the_game_window_are_ignored(bot, pdi, frame, monkeypatc
 
 
 def test_abandoned_loot_is_not_retried_after_the_camera_moves(bot):
-    world = np.random.default_rng(0).integers(40, 160, (90, 130, 3), np.uint8)
-    world = cv2.resize(world, (2600, 1800), interpolation=cv2.INTER_CUBIC)
+    width, height = config.MONITOR["width"], config.MONITOR["height"]
+    world = np.random.default_rng(0).integers(40, 160, (height // 20, width // 20 + 40, 3), np.uint8)
+    world = cv2.resize(world, None, fx=20, fy=20, interpolation=cv2.INTER_CUBIC)
     y, x = config.HP_PIXEL
 
     def decide(camera_x, now):
-        image = world[300:1380, camera_x:camera_x + 1920].copy()
+        image = world[:, camera_x:camera_x + width].copy()
         image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
         left = 1200 - camera_x
         return bot.decide(image, [], [logic.Detection(left - 10, 490, left + 10, 510, 0.9, "loot")], now)[0]
