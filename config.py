@@ -45,7 +45,7 @@ DARK_SCREEN_THRESHOLD = 6
 
 # --- MOVE ---
 # Movement style for EXPLORE/UNSTUCK: "click" (MOUSE 1), "force_move" (MOUSE 3), or "wasd"
-MOVE_MODE = "force_move"
+MOVE_MODE = "wasd"
 KEY_DODGE = "space"                              # Dodge roll
 KEYS_WASD = {"up": "w", "left": "a", "down": "s", "right": "d"}  # Move (WASD mode)
 MOUSE_MOVE_CLICK = "left"                        # Move (click) - MOUSE 1

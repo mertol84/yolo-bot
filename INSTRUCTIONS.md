@@ -71,7 +71,7 @@ These are the game's binds. The bot uses the movement, skill, life flask and pic
    ```python
    MONITOR = {"top": 0, "left": 0, "width": 1920, "height": 1080}
    ```
-2. **Movement Mode:** `MOVE_MODE` defaults to `"force_move"` (`MOUSE 3`). Change it to `"click"` (`MOUSE 1`) or `"wasd"` (`W/A/S/D`) if you want to test those modes. In `"wasd"` mode the `W` skill is turned off, because that key moves the character.
+2. **Movement Mode:** `MOVE_MODE` defaults to `"wasd"` (`W/A/S/D`). Change it to `"force_move"` (`MOUSE 3`) or `"click"` (`MOUSE 1`) if you want to test those modes. In `"wasd"` mode the `W` skill is turned off, because that key moves the character.
 3. **Health Bar Pixel (`HP_PIXEL`):**
    - Take a screenshot of your game at full health and open it in **MS Paint**.
    - Hover over the **30%–40% mark** of your red HP bar/orb and note the `(x, y)` coordinates in the bottom-left corner.
@@ -171,7 +171,7 @@ On every frame, `bot.py` evaluates priorities in this exact order. If the screen
 2. **`COMBAT`**: Triggered if any `ENEMY_CLASSES` are detected -> aims at the closest enemy, uses Skill 1 (`MOUSE 1`), Skill 2 (`MOUSE 2`) on cooldown, and cycles Skills 3–7 (`Q/W/E/R/T`). It gives up after 20 seconds on the same enemy if that enemy stays in one spot (180 for bosses).
 3. **`LOOT`**: Triggered if no enemies are present and `LOOT_CLASSES` are detected -> clicks `MOUSE 1` on the closest loot item. It gives up on an item after 4 seconds.
 4. **`UNSTUCK`**: Triggered in `EXPLORE` mode if the screen barely changes over `STUCK_CHECK_INTERVAL` seconds -> dodge rolls (`SPACE`) in a new direction and remembers that the old one was blocked.
-5. **`EXPLORE`**: Default fallback -> walks in one direction for about 4 seconds, then picks the least-visited direction, using `MOVE_MODE` (`MOUSE 3` force move by default). A black loading screen clears its memory of visited areas and walls.
+5. **`EXPLORE`**: Default fallback -> walks in one direction for about 4 seconds, then picks the least-visited direction, using `MOVE_MODE` (`W/A/S/D` by default). A black loading screen clears its memory of visited areas and walls.
 
 ---
 

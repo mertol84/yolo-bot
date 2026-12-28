@@ -143,11 +143,17 @@ def test_crash_releases_keys_and_saves_screenshot(runnable, pdi, monkeypatch):
     assert list(runnable.session.dir.glob("*crash.png"))
 
 
-def test_corner_failsafe_stops_cleanly(runnable, pdi, monkeypatch):
+@pytest.mark.parametrize("mode", ["click", "force_move", "wasd"])
+def test_corner_failsafe_stops_cleanly(runnable, pdi, monkeypatch, mode):
     def corner(*args):
         raise pdi.FailSafeException
-    monkeypatch.setattr(pdi, "moveTo", corner)
+    monkeypatch.setattr(config, "MOVE_MODE", mode)
+    monkeypatch.setattr(pdi, "moveTo", corner)         # checks the corner itself
+    monkeypatch.setattr(pdi, "failSafeCheck", corner)  # called before each key press
+    timeout = threading.Timer(10, runnable.stop, ["timed out"])
+    timeout.start()
     runnable.run()
+    timeout.cancel()
     assert "corner" in summary(runnable)["stop_reason"]
 
 
