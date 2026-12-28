@@ -537,6 +537,7 @@ def test_covered_health_bar_is_not_read(bot, pdi, frame, monkeypatch):
 
 
 def test_health_bar_at_the_edge_uses_its_exact_place(bot, frame, monkeypatch):
+    monkeypatch.setitem(config.MONITOR, "width", 1920)
     monkeypatch.setattr(config, "HP_PIXEL", (0, 1919))
     checked = []
     monkeypatch.setattr(bot.window, "contains", lambda x, y: checked.append((x, y)) or True)

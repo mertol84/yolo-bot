@@ -5,7 +5,7 @@
 # ==============================================================================
 # Screen capture region (adjust to match your game window / monitor resolution).
 # It must lie entirely inside the game's picture, or the bot and capture.py wait and print the right values.
-MONITOR = {"top": 0, "left": 0, "width": 1920, "height": 1080}
+MONITOR = {"top": 0, "left": 0, "width": 2560, "height": 1440}
 SCREEN_CENTER = (MONITOR["width"] // 2, MONITOR["height"] // 2)
 
 # Part of the game's window title, e.g. "My ARPG". If empty, the bot asks you to
