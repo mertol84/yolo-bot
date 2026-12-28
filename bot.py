@@ -17,7 +17,7 @@ from ultralytics import YOLO
 
 import config
 import logic
-from game_input import DEBUG_TITLE, GameInput, GameWindow, is_key, on_key_press, wait_for_window
+from game_input import BUTTON_CODES, DEBUG_TITLE, GameInput, GameWindow, is_key, on_key_press, wait_for_window
 from session import Session
 
 # pydirectinput only does the mouse; keys are sent with keyboard. Reduce its default delay for faster ARPG reactions
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent
 
 class ARPGBot:
     def __init__(self):
-        errors = logic.validate_config(config, is_key)
+        errors = logic.validate_config(config, is_key, BUTTON_CODES)
         if errors:
             raise SystemExit("Fix config.py first:\n  - " + "\n  - ".join(errors))
 
@@ -36,7 +36,7 @@ class ARPGBot:
         self.pause_event = threading.Event()
         self.stop_reason = "finished"
         self.state = "EXPLORE"
-        self.frame = None
+        self.frame = None  # the last one, for screenshots; None if another window was seen covering it
         self.last_skill2_time = 0.0
         self.last_rotation_time = 0.0
         self.last_swap_time = 0.0
@@ -138,7 +138,7 @@ class ARPGBot:
         if not visible:
             if not self.hp_covered:
                 self.session.event("hp_covered", "Another window covers HP_PIXEL: no healing until it is visible "
-                                   "again.", frame, logging.WARNING)
+                                   "again.", level=logging.WARNING)
             self.hp_covered = True
             return None
         if self.hp_covered:
@@ -155,14 +155,16 @@ class ARPGBot:
 
         self.engagement.pan(*self.camera.shift(frame))
         # Checked on both sides of the grab, in case something covered it for only part of that time.
-        low = self.read_health(frame, hp_was_visible and self.hp_visible())
+        visible = hp_was_visible and self.hp_visible()
+        low = self.read_health(frame, visible)
+        shot = frame if visible else None  # never save what another window shows
         action = self.health.update(low, now)
         if action == "give_up":
             self.health.reset()
             self.pause_event.set()
             self.session.event("low_hp_pause", "HP has read low for too long: the character may be dead, or HP_PIXEL "
                                f"is wrong. Paused; press {config.HOTKEY_TOGGLE_PAUSE.upper()} to resume.",
-                               frame, logging.WARNING)
+                               shot, logging.WARNING)
             return "WAIT", None
         if action == "heal":
             return "HEAL", None
@@ -170,7 +172,7 @@ class ARPGBot:
         choice = self.engagement.choose(enemies, loot, now)
         if choice.gave_up_on:
             self.session.event("target_timeout", f"Gave up on '{choice.gave_up_on.label}' at "
-                               f"{choice.gave_up_on.center} after {choice.after}s, moving on", frame, logging.WARNING)
+                               f"{choice.gave_up_on.center} after {choice.after}s, moving on", shot, logging.WARNING)
         if choice.target:
             self.explorer.interrupted()
             return choice.state, choice.target
@@ -186,7 +188,8 @@ class ARPGBot:
         elif state == "LOOT":
             self.pick_up(target)
         elif state == "UNSTUCK":
-            self.session.event("stuck", "UNSTUCK: screen not changing, dodging in a new direction", frame)
+            self.session.event("stuck", "UNSTUCK: screen not changing, dodging in a new direction",
+                               None if self.hp_covered else frame)
             self.explore(dodge=True)
         elif state == "EXPLORE":
             self.explore()
@@ -295,8 +298,11 @@ class ARPGBot:
 
     def step(self, frame, hp_was_visible=True):
         started = time.monotonic()
-        self.frame = frame
+        hp_was_visible = hp_was_visible and self.hp_visible()
+        self.frame = frame if hp_was_visible else None
         results, enemies, loot = self.detect(frame)
+        if self.stop_event.is_set():
+            return
         enemies, loot = ([d for d in found if self.input.in_game(*d.center)] for found in (enemies, loot))
         now = time.monotonic()
         self.state, target = self.decide(frame, enemies, loot, now, hp_was_visible)
@@ -327,7 +333,8 @@ class ARPGBot:
             previous = reported = None
             hp_was_visible = self.hp_visible()
             frame = np.array(sct.grab(config.MONITOR))[:, :, :3].copy()
-            if not self.idle_reason():  # the window may have moved or lost focus during the grab
+            # Any of these may have changed during the grab.
+            if not self.stop_event.is_set() and not self.idle_reason():
                 self.step(frame, hp_was_visible)
 
     def release_inputs(self):

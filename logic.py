@@ -91,8 +91,11 @@ def free_window_position(region, monitors, sizes=((960, 540), (640, 360))):
     return None
 
 
-def validate_config(cfg, is_key=None):
-    """Return a list of problems that would make the bot misbehave. is_key tells whether a key name is valid."""
+def validate_config(cfg, is_key=None, buttons=None):
+    """Return a list of problems that would make the bot misbehave.
+
+    is_key tells whether a key name is valid, and buttons are the valid mouse button names.
+    """
     errors = []
     region = cfg.MONITOR
     if region["width"] < 100 or region["height"] < 100:
@@ -109,6 +112,10 @@ def validate_config(cfg, is_key=None):
         used = [cfg.KEY_LIFE_FLASK, cfg.KEY_DODGE, cfg.KEY_SKILL_SWAP, cfg.KEY_HIGHLIGHT_ITEMS,
                 *cfg.KEYS_SKILLS, *cfg.KEYS_WASD.values(), *cfg.UTILITY_FLASK_COOLDOWNS]
         errors += [f"Unknown key name '{k}'." for k in dict.fromkeys(used) if not is_key(k)]
+    if buttons is not None:
+        for name in ("MOUSE_MOVE_CLICK", "MOUSE_FORCE_MOVE", "MOUSE_SKILL_1", "MOUSE_SKILL_2", "MOUSE_INTERACT"):
+            if getattr(cfg, name) not in list(buttons):
+                errors.append(f"{name} '{getattr(cfg, name)}' must be one of: {', '.join(buttons)}.")
     return errors
 
 

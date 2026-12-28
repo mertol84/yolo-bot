@@ -12,6 +12,8 @@ import pytest
 
 import config
 import logic
+from conftest import blank
+from game_input import BUTTON_CODES
 
 
 def test_combat_clicks_enemy_with_window_offset(bot, pdi, frame, monkeypatch):
@@ -54,7 +56,7 @@ def test_persistent_low_health_pauses(bot, frame):
 
 
 def test_loading_screen_sends_nothing(bot, pdi):
-    bot.step(np.zeros((1080, 1920, 3), np.uint8))
+    bot.step(blank(0))
     assert bot.state == "WAIT" and pdi.calls == []
 
 
@@ -348,7 +350,7 @@ def test_press_reports_focus_lost_before_the_key(bot, pdi, monkeypatch):
 def test_capture_larger_than_the_game_is_suspended(runnable, pdi, monkeypatch):
     import bot as module
     grabs = []
-    screen = FakeScreen(np.full((1080, 1920, 3), 130, np.uint8))  # grey desktop: would read as low health
+    screen = FakeScreen(blank(130))  # grey desktop: would read as low health
     screen.grab = lambda region: grabs.append(region)
     monkeypatch.setattr(module.mss, "mss", lambda: screen)
     runnable.window.area = (0, 0, 1280, 720)
@@ -361,7 +363,7 @@ def test_capture_larger_than_the_game_is_suspended(runnable, pdi, monkeypatch):
 
 def test_window_moved_during_a_grab_discards_the_frame(runnable, pdi, monkeypatch):
     import bot as module
-    desktop = np.full((1080, 1920, 3), 130, np.uint8)
+    desktop = blank(130)
     screen = FakeScreen(desktop)
     original = screen.grab
 
@@ -548,19 +550,110 @@ def test_health_bar_at_the_edge_uses_its_exact_place(bot, frame, monkeypatch):
 def test_overlay_that_closes_during_the_grab_sends_no_flask(runnable, pdi, monkeypatch):
     import bot as module
     covered = [True]
-    screen = FakeScreen(np.full((1080, 1920, 3), 130, np.uint8))
+    screen = FakeScreen(blank(130))
     original = screen.grab
 
     def grab(region):
         image = original(region)
         covered[0] = False
-        runnable.stop_event.set()  # one frame is enough
         return image
     decisions = []
-    decide = runnable.decide
-    monkeypatch.setattr(runnable, "decide", lambda *args: decisions.append(decide(*args)) or decisions[-1])
+    original_decide = runnable.decide
+
+    def decide(*args):
+        decisions.append(original_decide(*args))
+        runnable.stop()  # one frame is enough
+        return decisions[-1]
+    monkeypatch.setattr(runnable, "decide", decide)
     screen.grab = grab
     monkeypatch.setattr(module.mss, "mss", lambda: screen)
     monkeypatch.setattr(runnable.window, "contains", lambda x, y: not covered[0])
     runnable.run()
     assert len(decisions) == 1 and decisions[0][0] != "HEAL"
+
+
+def test_covered_frame_is_never_saved(bot, frame, monkeypatch):
+    covered = [True]
+    monkeypatch.setattr(bot.window, "contains", lambda x, y: not covered[0])
+    bot.step(frame)
+    assert bot.session.events["hp_covered"] == 1 and bot.frame is None
+    bot.act("UNSTUCK", None, frame, 0)
+    bot.session.event("crash", "The bot crashed", bot.frame)
+    assert not list(bot.session.dir.glob("*.png"))
+    covered[0] = False
+    bot.step(frame)
+    assert bot.frame is frame
+
+
+def test_target_timeout_on_a_covered_frame_saves_no_screenshot(bot, frame):
+    enemy = [logic.Detection(990, 490, 1010, 510, 0.9, "enemy")]
+    for i in range(int(config.ENEMY_TIMEOUT * 2) + 4):
+        bot.decide(frame, enemy, [], i / 2, False)
+    assert bot.session.events["target_timeout"] == 1
+    assert not list(bot.session.dir.glob("*.png"))
+
+
+def test_crash_during_inference_does_not_save_a_covered_frame(bot, frame, monkeypatch):
+    def crash(image):
+        raise RuntimeError("inference failed")
+    bot.frame = frame  # from an earlier step
+    monkeypatch.setattr(bot, "detect", crash)
+    with pytest.raises(RuntimeError):
+        bot.step(frame, hp_was_visible=False)
+    assert bot.frame is None
+
+
+@pytest.mark.parametrize("during, inferences", [("grab", 0), ("inference", 1)])
+def test_stop_ends_the_frame_at_once(runnable, pdi, frame, monkeypatch, during, inferences):
+    import bot as module
+    screen = FakeScreen(frame)
+    grab, detect, detected, decided = screen.grab, runnable.detect, [], []
+
+    def stopping_grab(region):
+        if during == "grab":
+            runnable.stop()
+        return grab(region)
+
+    def stopping_detect(image):
+        detected.append(1)
+        runnable.stop()
+        return detect(image)
+    screen.grab = stopping_grab
+    monkeypatch.setattr(module.mss, "mss", lambda: screen)
+    monkeypatch.setattr(runnable, "detect", stopping_detect)
+    monkeypatch.setattr(runnable, "decide", lambda *args: decided.append(1) or ("WAIT", None))
+    runnable.run()
+    result = summary(runnable)
+    assert result["stop_reason"] == "kill switch" and result["frames"] == 0
+    assert len(detected) == inferences and not decided and pdi.calls == []
+    assert not list(runnable.session.dir.glob("*.png"))
+
+
+def test_bot_refuses_an_unknown_mouse_button(bot, monkeypatch):
+    monkeypatch.setattr(config, "MOUSE_INTERACT", "lef")
+    with pytest.raises(SystemExit, match="MOUSE_INTERACT 'lef'"):
+        type(bot)()
+
+
+@pytest.mark.parametrize("name", ["MOUSE_MOVE_CLICK", "MOUSE_FORCE_MOVE", "MOUSE_SKILL_1", "MOUSE_SKILL_2",
+                                  "MOUSE_INTERACT"])
+def test_mouse_buttons_are_validated(monkeypatch, name):
+    for button in BUTTON_CODES:
+        monkeypatch.setattr(config, name, button)
+        assert logic.validate_config(config, buttons=BUTTON_CODES) == []
+    for button in ("lef", "Left", "", None):
+        monkeypatch.setattr(config, name, button)
+        errors = logic.validate_config(config, buttons=BUTTON_CODES)
+        assert len(errors) == 1 and errors[0].startswith(f"{name} '{button}'")
+
+
+def test_health_is_read_below_row_1080_at_1440p(bot, monkeypatch):
+    monkeypatch.setitem(config.MONITOR, "width", 2560)
+    monkeypatch.setitem(config.MONITOR, "height", 1440)
+    monkeypatch.setattr(config, "HP_PIXEL", (1267, 267))
+    y, x = config.HP_PIXEL
+    image = blank(90)
+    assert image[y - 1:y + 2, x - 1:x + 2].shape == (3, 3, 3)
+    image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
+    assert bot.decide(image, [], [], 100)[0] != "HEAL"
+    assert bot.decide(blank(90), [], [], 101)[0] == "HEAL"

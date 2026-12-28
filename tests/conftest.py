@@ -116,11 +116,17 @@ def bot(pdi, monkeypatch, tmp_path):
     instance.session._close_handlers()
 
 
+def blank(value):
+    """A frame of one brightness, in the configured capture size."""
+    import config
+    return np.full((config.MONITOR["height"], config.MONITOR["width"], 3), value, np.uint8)
+
+
 @pytest.fixture
 def frame():
     """A bright scene with a full (red) health bar."""
     import config
-    image = np.full((1080, 1920, 3), 90, np.uint8)
+    image = blank(90)
     y, x = config.HP_PIXEL
     image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
     return image
