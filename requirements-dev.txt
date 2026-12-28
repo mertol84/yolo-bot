@@ -1,1 +1,5 @@
+# Everything the tests need, on any OS. Keep versions in step with requirements.txt.
 pytest>=8
+numpy>=2,<3
+opencv-python>=4.10,<6
+mss>=10,<11

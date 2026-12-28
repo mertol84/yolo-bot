@@ -36,7 +36,7 @@ Each run creates a folder in `logs/` with `bot.log`, `summary.json` (time per st
 | `train.py` | Trains the model and installs it in `weights/` |
 | `install_gpu.bat` | Installs NVIDIA GPU support |
 
-Run the tests on any OS with `pip install -r requirements.txt -r requirements-dev.txt`, then `python -m pytest`.
+Run the tests on any OS with `pip install -r requirements-dev.txt`, then `python -m pytest`.
 
 ## Full Step-by-Step Guide
 See **`INSTRUCTIONS.md`** for detailed setup, Roboflow labeling, YOLO training, configuration, and troubleshooting steps.
