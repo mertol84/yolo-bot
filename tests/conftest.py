@@ -30,11 +30,8 @@ class FakeBackend(types.ModuleType):
     def mouseUp(self, button):
         self.calls.append(("mup", button))
 
-    def keyDown(self, key):
-        self.calls.append(("kdown", key))
-
-    def keyUp(self, key):
-        self.calls.append(("kup", key))
+    def failSafeCheck(self):
+        pass
 
     def keys(self):
         return [c[1] for c in self.calls if c[0] == "kdown"]
@@ -47,7 +44,11 @@ class FakeBackend(types.ModuleType):
 
 backend = FakeBackend()
 sys.modules["pydirectinput"] = backend
-sys.modules["keyboard"] = types.SimpleNamespace(hook_key=lambda *a: None, unhook_all=lambda: None)
+# Key events go into the same list as the mouse's, so tests can check their order.
+sys.modules["keyboard"] = types.SimpleNamespace(
+    press=lambda key: backend.calls.append(("kdown", key)), release=lambda key: backend.calls.append(("kup", key)),
+    key_to_scan_codes=lambda key, error_if_missing=True: () if key == "altleft" else (1,),
+    hook_key=lambda *a: None, unhook_all=lambda: None)
 sys.modules["ultralytics"] = types.SimpleNamespace(YOLO=None)
 
 

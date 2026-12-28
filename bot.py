@@ -17,10 +17,10 @@ from ultralytics import YOLO
 
 import config
 import logic
-from game_input import DEBUG_TITLE, GameInput, GameWindow, on_key_press, wait_for_window
+from game_input import DEBUG_TITLE, GameInput, GameWindow, is_key, on_key_press, wait_for_window
 from session import Session
 
-# Reduce pydirectinput default delay for faster ARPG reactions
+# pydirectinput only does the mouse; keys are sent with keyboard. Reduce its default delay for faster ARPG reactions
 pydirectinput.PAUSE = 0.01
 
 ROOT = Path(__file__).resolve().parent
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent
 
 class ARPGBot:
     def __init__(self):
-        errors = logic.validate_config(config, getattr(pydirectinput, "KEYBOARD_MAPPING", None))
+        errors = logic.validate_config(config, is_key)
         if errors:
             raise SystemExit("Fix config.py first:\n  - " + "\n  - ".join(errors))
 

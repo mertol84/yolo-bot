@@ -17,6 +17,11 @@ SHELL_CLASSES = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"
                  "XamlExplorerHostIslandWindow", "ForegroundStaging", "TaskSwitcherWnd"}
 
 
+def is_key(name):
+    """True if the keyboard library can press this key. It would take a number for a scan code: 1 is ESC."""
+    return isinstance(name, str) and bool(keyboard.key_to_scan_codes(name, False))
+
+
 def on_key_press(key, action):
     """Call action once per physical press of key, whatever other keys are down.
 
@@ -146,6 +151,8 @@ class GameWindow:
 class GameInput:
     """Every action is skipped (returning False) if stopped, paused, or the game lost focus or was moved
     out from under the capture region. This is checked again before every single key or button press.
+
+    Keys go through the keyboard library. It has no mouse support, so backend (pydirectinput) does that.
     """
 
     CLICK_HOLD = 0.03
@@ -209,8 +216,9 @@ class GameInput:
         """The only place keys are pressed. Callers must release_all() afterwards."""
         if not self.ready():
             return False
+        self.backend.failSafeCheck()  # the keyboard library doesn't check for the mouse in the corner
         self.held_keys.add(key)
-        self.backend.keyDown(key)
+        keyboard.press(key)
         return True
 
     def click(self, button):
@@ -277,16 +285,13 @@ class GameInput:
     def _release_once(self):
         """Try each held input once, whatever happens to the others. Returns descriptions of the failures."""
         failures = []
-        for held, kind, release in ((self.held_keys, "key", self.backend.keyUp),
+        for held, kind, release in ((self.held_keys, "key", keyboard.release),
                                     (self.held_buttons, "mouse button", lambda b: self.backend.mouseUp(button=b))):
             for name in sorted(held):
                 try:
-                    # keyUp returns False if Windows refused it. mouseUp always returns None.
-                    problem = "refused by Windows" if release(name) is False else None
+                    release(name)
                 except Exception as error:
-                    problem = repr(error)
-                if problem:
-                    failures.append(f"{kind} '{name}' ({problem})")
+                    failures.append(f"{kind} '{name}' ({error!r})")
                 else:
                     held.discard(name)
         return failures

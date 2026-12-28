@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import cv2
+import keyboard  # the fake from conftest.py
 import numpy as np
 import pytest
 
@@ -259,25 +260,34 @@ def test_closed_debug_window_stays_closed(bot, frame, monkeypatch):
     assert len(shown) == 2 and bot.debug_pos is None
 
 
-def after(monkeypatch, pdi, name, action):
-    """Run action right after the backend's next call to name."""
-    original = getattr(pdi, name)
+def after(monkeypatch, module, name, action):
+    """Run action right after each call to the module's function."""
+    original = getattr(module, name)
 
     def wrapper(*args, **kwargs):
         original(*args, **kwargs)
         action()
-    monkeypatch.setattr(pdi, name, wrapper)
+    monkeypatch.setattr(module, name, wrapper)
 
 
 def test_kill_switch_between_keys_stops_the_rest(bot, pdi, monkeypatch):
-    after(monkeypatch, pdi, "keyDown", bot.stop)
+    after(monkeypatch, keyboard, "press", bot.stop)
     assert not bot.input.hold(["w", "d", "space"], 1)
     assert pdi.keys() == ["w"] and pdi.nothing_held()
 
 
+def test_mouse_in_the_corner_stops_keys_too(bot, pdi, monkeypatch):
+    def corner():
+        raise pdi.FailSafeException
+    monkeypatch.setattr(pdi, "failSafeCheck", corner)
+    with pytest.raises(pdi.FailSafeException):
+        bot.input.hold(["w"], 0.01)
+    assert pdi.calls == []
+
+
 def test_kill_switch_after_moving_the_cursor_sends_nothing_more(bot, pdi, monkeypatch):
     after(monkeypatch, pdi, "moveTo", bot.stop)
-    assert not bot.input.click_at(500, 500, "left", with_key="altleft")
+    assert not bot.input.click_at(500, 500, "left", with_key="left alt")
     assert pdi.calls == [("move", 500, 500)]
 
 
@@ -375,39 +385,41 @@ def test_other_systems_get_a_clear_message(script):
     assert result.returncode == 1 and "only runs on Windows" in result.stderr and "Traceback" not in result.stderr
 
 
-def fail_releases(monkeypatch, pdi, name, failures, error=None):
-    """Make the backend's next `failures` calls to name raise error, or return False if there is none."""
-    original, calls = getattr(pdi, name), []
+def fail_releases(monkeypatch, module, name, failures):
+    """Make the next `failures` calls to the module's function raise an error."""
+    original, calls = getattr(module, name), []
 
     def release(*args, **kwargs):
         calls.append(args or tuple(kwargs.values()))
         if len(calls) <= failures:
-            if error:
-                raise error
-            return False
+            raise OSError("failed")
         return original(*args, **kwargs)
-    monkeypatch.setattr(pdi, name, release)
+    monkeypatch.setattr(module, name, release)
     return calls
 
 
-@pytest.mark.parametrize("error", [OSError("failed"), None])
-def test_failed_release_is_retried(bot, pdi, monkeypatch, error):
-    fail_releases(monkeypatch, pdi, "keyUp", 1, error)
+def test_failed_release_is_retried(bot, pdi, monkeypatch):
+    fail_releases(monkeypatch, keyboard, "release", 1)
     assert bot.input.hold(["w", "d"], 0.01)
     assert pdi.nothing_held() and not bot.input.held_keys
 
 
 def test_key_and_button_held_together_are_both_retried(bot, pdi, monkeypatch):
-    fail_releases(monkeypatch, pdi, "keyUp", 1)
-    fail_releases(monkeypatch, pdi, "mouseUp", 1, OSError("failed"))
-    assert bot.input.click_at(500, 500, "left", with_key="altleft")
-    assert pdi.keys() == ["altleft"] and pdi.nothing_held()
+    fail_releases(monkeypatch, keyboard, "release", 1)
+    fail_releases(monkeypatch, pdi, "mouseUp", 1)
+    assert bot.input.click_at(500, 500, "left", with_key="left alt")
+    assert pdi.keys() == ["left alt"] and pdi.nothing_held()
 
 
 def test_unreleased_key_is_remembered_and_blocks_input(bot, pdi, monkeypatch):
     with monkeypatch.context() as patch:
-        original = pdi.keyUp
-        patch.setattr(pdi, "keyUp", lambda key: False if key == "d" else original(key))
+        original = keyboard.release
+
+        def release(key):
+            if key == "d":
+                raise OSError("failed")
+            original(key)
+        patch.setattr(keyboard, "release", release)
         assert not bot.input.hold(["d", "w"], 0.01)
         assert bot.input.held_keys == {"d"} and "'d'" in bot.input.stuck
         assert ("kup", "w") in pdi.calls  # the failure didn't stop the other release
@@ -419,7 +431,7 @@ def test_unreleased_key_is_remembered_and_blocks_input(bot, pdi, monkeypatch):
 
 def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
     monkeypatch.setattr(config, "MOVE_MODE", "wasd")
-    fail_releases(monkeypatch, pdi, "keyUp", 12)
+    fail_releases(monkeypatch, keyboard, "release", 12)
     threading.Timer(1.5, runnable.stop).start()
     runnable.run()
     result = summary(runnable)
@@ -427,8 +439,7 @@ def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
     assert pdi.nothing_held()
 
 
-@pytest.mark.parametrize("error", [OSError("failed"), None])
-def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch, error):
+def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch):
     import bot as module
     cleaned = []
 
@@ -439,7 +450,7 @@ def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch
     monkeypatch.setattr(runnable.input, "RELEASE_RETRY_DELAY", 0)
     monkeypatch.setattr(module.keyboard, "unhook_all", unhook)
     monkeypatch.setattr(module.cv2, "destroyAllWindows", lambda: cleaned.append("windows"))
-    fail_releases(monkeypatch, pdi, "keyUp", 10 ** 9, error)
+    fail_releases(monkeypatch, keyboard, "release", 10 ** 9)
     threading.Timer(0.3, runnable.stop).start()
     runnable.run()
     assert cleaned == ["hooks", "windows"]

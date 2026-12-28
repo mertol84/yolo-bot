@@ -164,3 +164,9 @@ def test_unconfirmed_window_is_never_used(user32, clock):
 def test_titled_window_needs_no_confirmation(user32, clock):
     user32.front = GAME
     assert confirm_window(user32, clock, "my arpg", lambda tick, pause: None)[1] == "My ARPG"
+
+
+def test_key_names():
+    assert game_input.is_key("left alt")
+    assert not game_input.is_key("altleft")  # pydirectinput's name for it
+    assert not game_input.is_key(1)          # would be sent as scan code 1, which is ESC

@@ -186,7 +186,7 @@ def test_config_validation():
     bad = types.SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
     bad.HP_PIXEL, bad.MOVE_MODE = (1500, 200), "fly"
     assert len(logic.validate_config(bad)) == 2
-    assert logic.validate_config(config, valid_keys={"space"})
+    assert logic.validate_config(config, is_key={"space"}.__contains__)
 
 
 def test_low_health_needs_a_red_pixel():

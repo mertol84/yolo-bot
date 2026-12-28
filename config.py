@@ -40,7 +40,7 @@ LOW_HP_PAUSE_AFTER = 45.0   # pause if HP reads low for this long (dead or misco
 DARK_SCREEN_THRESHOLD = 6
 
 # ==============================================================================
-# GAME KEYBINDS
+# GAME KEYBINDS (key names are those of the "keyboard" library, e.g. "space", "left alt")
 # ==============================================================================
 
 # --- MOVE ---
@@ -70,7 +70,7 @@ UTILITY_FLASK_COOLDOWNS = {}
 
 # --- LOOT ---
 MOUSE_INTERACT = "left"                          # Interact / pick up (MOUSE 1)
-KEY_HIGHLIGHT_ITEMS = "altleft"                  # Highlight items (LEFT ALT)
+KEY_HIGHLIGHT_ITEMS = "left alt"                 # Highlight items (LEFT ALT)
 HOLD_HIGHLIGHT_WHILE_LOOTING = False             # Hold the highlight key while clicking loot
 
 # Other game keys, for reference only (the bot never presses them):
