@@ -637,12 +637,12 @@ def test_bot_refuses_an_unknown_mouse_button(bot, monkeypatch):
 
 
 @pytest.mark.parametrize("name", ["MOUSE_MOVE_CLICK", "MOUSE_FORCE_MOVE", "MOUSE_SKILL_1", "MOUSE_SKILL_2",
-                                  "MOUSE_INTERACT"])
+                                  "MOUSE_SKILL_3", "MOUSE_INTERACT"])
 def test_mouse_buttons_are_validated(monkeypatch, name):
     for button in BUTTON_CODES:
         monkeypatch.setattr(config, name, button)
         assert logic.validate_config(config, buttons=BUTTON_CODES) == []
-    for button in ("lef", "Left", "", None):
+    for button in ("lef", "Left", "") + (() if name == "MOUSE_SKILL_3" else (None,)):
         monkeypatch.setattr(config, name, button)
         errors = logic.validate_config(config, buttons=BUTTON_CODES)
         assert len(errors) == 1 and errors[0].startswith(f"{name} '{button}'")
@@ -658,3 +658,50 @@ def test_health_is_read_below_row_1080_at_1440p(bot, monkeypatch):
     image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
     assert bot.decide(image, [], [], 100)[0] != "HEAL"
     assert bot.decide(blank(90), [], [], 101)[0] == "HEAL"
+
+
+def test_missed_detections_do_not_break_off_a_fight(bot, pdi, frame):
+    states = []
+    for i in range(6):
+        bot.model.found = [] if i % 2 else [(0, 1550, 575)]
+        before = len(pdi.calls)
+        bot.step(frame)
+        states.append(bot.state)
+        if i % 2:
+            assert len(pdi.calls) == before  # no clicks on the old spot and no walking
+    assert states == ["COMBAT", "HOLD"] * 3
+    assert not set(pdi.keys()) & set(config.KEYS_WASD.values())
+
+
+def test_closest_enemy_is_measured_from_the_character(bot, frame):
+    x, y = config.CHARACTER_POS
+    above, below = [logic.Detection(x - 10, cy - 10, x + 10, cy + 10, 0.9, "enemy") for cy in (y - 200, y + 250)]
+    assert bot.decide(frame, [below, above], [], 100)[1] is above
+
+
+def test_mouse_movement_starts_from_the_character(bot, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "force_move")
+    assert bot.move_character(100, -50, 0.01)
+    assert pdi.calls[0] == ("move", config.CHARACTER_POS[0] + 100, config.CHARACTER_POS[1] - 50)
+
+
+def test_third_mouse_skill_has_its_own_cooldown(bot, pdi, monkeypatch):
+    enemy = logic.Detection(990, 490, 1010, 510, 0.9, "enemy")
+
+    def used(now):
+        pdi.calls.clear()
+        bot.fight(enemy, now)
+        return ("mdown", "middle") in pdi.calls
+    start = config.SKILL_3_COOLDOWN + 1
+    assert used(start) and not used(start + config.SKILL_3_COOLDOWN / 2) and used(start * 2)
+    monkeypatch.setattr(config, "MOUSE_SKILL_3", None)
+    assert not used(start * 4)
+
+
+def test_full_and_emptied_health_orb_colours():
+    y, x = config.HP_PIXEL
+    # Reds measured in 1440p screenshots; 30% darker must still read as full.
+    for bgr, low in (((30, 30, 116), False), ((21, 21, 81), False), ((32, 30, 30), True), ((50, 49, 50), True)):
+        image = blank(0)
+        image[:] = bgr
+        assert logic.is_low_health(image, (y, x), config.HP_RED_THRESHOLD, config.HP_RED_MARGIN) == low

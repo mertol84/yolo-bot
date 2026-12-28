@@ -103,6 +103,12 @@ def validate_config(cfg, is_key=None, buttons=None):
     y, x = cfg.HP_PIXEL
     if not (0 <= y < region["height"] and 0 <= x < region["width"]):
         errors.append(f"HP_PIXEL {cfg.HP_PIXEL} is outside the capture region. It is (y, x), not (x, y).")
+    x, y = cfg.CHARACTER_POS
+    if not (0 <= x < region["width"] and 0 <= y < region["height"]):
+        errors.append(f"CHARACTER_POS {cfg.CHARACTER_POS} is outside the capture region. It is (x, y).")
+    if cfg.MOVE_MODE == "force_move" and cfg.MOUSE_SKILL_3 == cfg.MOUSE_FORCE_MOVE:
+        errors.append(f"MOUSE_FORCE_MOVE and MOUSE_SKILL_3 are both '{cfg.MOUSE_SKILL_3}', so moving would use the "
+                      "skill. Rebind one of them, or set MOUSE_SKILL_3 = None if there is no skill on that button.")
     if cfg.MOVE_MODE not in ("click", "force_move", "wasd"):
         errors.append(f"MOVE_MODE '{cfg.MOVE_MODE}' must be 'click', 'force_move' or 'wasd'.")
     for name in ("HOTKEY_TOGGLE_PAUSE", "HOTKEY_KILL_SWITCH"):
@@ -113,7 +119,10 @@ def validate_config(cfg, is_key=None, buttons=None):
                 *cfg.KEYS_SKILLS, *cfg.KEYS_WASD.values(), *cfg.UTILITY_FLASK_COOLDOWNS]
         errors += [f"Unknown key name '{k}'." for k in dict.fromkeys(used) if not is_key(k)]
     if buttons is not None:
-        for name in ("MOUSE_MOVE_CLICK", "MOUSE_FORCE_MOVE", "MOUSE_SKILL_1", "MOUSE_SKILL_2", "MOUSE_INTERACT"):
+        for name in ("MOUSE_MOVE_CLICK", "MOUSE_FORCE_MOVE", "MOUSE_SKILL_1", "MOUSE_SKILL_2", "MOUSE_SKILL_3",
+                     "MOUSE_INTERACT"):
+            if name == "MOUSE_SKILL_3" and cfg.MOUSE_SKILL_3 is None:
+                continue
             if getattr(cfg, name) not in list(buttons):
                 errors.append(f"{name} '{getattr(cfg, name)}' must be one of: {', '.join(buttons)}.")
     return errors
@@ -168,7 +177,7 @@ class HealthMonitor:
 
 
 class Choice(NamedTuple):
-    state: str = None              # "COMBAT", "LOOT" or None if there is nothing to engage
+    state: str = None              # "COMBAT", "LOOT", "HOLD" (stay put) or None if there is nothing to engage
     target: Detection = None
     gave_up_on: Detection = None   # set on the frame a target is abandoned
     after: float = 0.0             # the time limit it reached
@@ -192,18 +201,23 @@ class Engagement:
     Call choose() once per frame. Enemies come before loot, then the closest to center wins.
     Each target has its own timer, which only runs while it is the one being engaged and
     restarts if it moves more than radius pixels.
+
+    A detector misses enemies in some frames. So when the last one disappears, the choice is HOLD for
+    lost_wait seconds, instead of walking off or looting in the middle of a fight.
     """
 
     GAP = 2.0          # seconds a target can go undetected before it is forgotten
     MIN_OVERLAP = 0.5  # box overlap needed to be the same object as in the last frame
 
-    def __init__(self, center, timeouts, boss_classes, radius, ignore_duration, escape_duration):
+    def __init__(self, center, timeouts, boss_classes, radius, ignore_duration, escape_duration,
+                 lost_wait=0.0):
         self.center = center
         self.timeouts = timeouts  # seconds, for "LOOT", "COMBAT" and "BOSS"
         self.boss_classes = boss_classes
         self.radius = radius
         self.ignore_duration = ignore_duration
         self.escape_duration = escape_duration
+        self.lost_wait = lost_wait
         self.reset()
 
     def reset(self):
@@ -212,6 +226,8 @@ class Engagement:
         self._last_now = None
         self._ignored = []  # (state, point, expiry)
         self._escape_until = -math.inf
+        self._hold_until = -math.inf
+        self._fighting = None  # the last enemy chosen
 
     def pan(self, dx, dy):
         """Move remembered positions along with the scenery when the camera moves.
@@ -238,6 +254,10 @@ class Engagement:
         if now < self._escape_until:
             return Choice()
         candidates = [t for t in visible if not self._is_ignored(t)]
+        if now < self._hold_until and not any(t.state == "COMBAT" for t in candidates):
+            # Its timer keeps running, or flickering would double the time spent on something that isn't an enemy.
+            self._current = self._fighting
+            return Choice("HOLD")
         if not candidates:
             return Choice()
         track = min(candidates, key=lambda t: (t.state != "COMBAT", math.dist(t.detection.center, self.center)))
@@ -247,8 +267,11 @@ class Engagement:
             self._tracks.remove(track)
             self._ignored.append((track.state, track.detection.center, now + self.ignore_duration))
             self._escape_until = now + self.escape_duration
+            self._hold_until = -math.inf
             return Choice(gave_up_on=track.detection, after=limit)
         self._current = track
+        if track.state == "COMBAT":
+            self._fighting, self._hold_until = track, now + self.lost_wait
         return Choice(track.state, track.detection)
 
     def _follow(self, state, detections, now):

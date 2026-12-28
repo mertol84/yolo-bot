@@ -6,7 +6,10 @@
 # Screen capture region (adjust to match your game window / monitor resolution).
 # It must lie entirely inside the game's picture, or the bot and capture.py wait and print the right values.
 MONITOR = {"top": 0, "left": 0, "width": 2560, "height": 1440}
-SCREEN_CENTER = (MONITOR["width"] // 2, MONITOR["height"] // 2)
+
+# Where your character stands in the capture region, as (x, y). In many ARPGs that is above the middle, because
+# the camera makes room for the HUD. "Closest" targets and mouse movement are measured from here.
+CHARACTER_POS = (MONITOR["width"] // 2, int(MONITOR["height"] * 0.4))
 
 # Part of the game's window title, e.g. "My ARPG". If empty, the bot asks you to
 # focus the game and confirm it with HOTKEY_TOGGLE_PAUSE. Set it before leaving the bot unattended.
@@ -26,7 +29,7 @@ BOSS_CLASSES = {"boss"}  # Subset of ENEMY_CLASSES that gets the longer BOSS_TIM
 # Health bar check pixel (y, x) in BGR format -> frame[y, x]
 # Adjust to a pixel inside your HP bar/orb (~30-40% mark) that is bright red when full
 HP_PIXEL = (1320, 150)
-HP_RED_THRESHOLD = 100
+HP_RED_THRESHOLD = 70  # between a full bar (about 116 here) and an emptied one (about 30)
 HP_RED_MARGIN = 40  # red must also beat green and blue by this much, or HP counts as low
 
 # Healing limits, so an empty flask or wrong HP_PIXEL can't lock up the bot
@@ -54,11 +57,13 @@ MOUSE_FORCE_MOVE = "middle"                      # Force move - MOUSE 3
 # --- SKILLS ---
 MOUSE_SKILL_1 = "left"                           # Skill slot 1 (left mouse) - MOUSE 1
 MOUSE_SKILL_2 = "right"                          # Skill slot 2 (right mouse) - MOUSE 2
+MOUSE_SKILL_3 = "middle"                         # Skill on the middle mouse button - MOUSE 3 (None = no skill there)
 KEYS_SKILLS = ["q", "w", "e", "r", "t"]          # Skill slots 3-7 (Q / W / E / R / T)
 KEY_SKILL_SWAP = "x"                             # Secondary skill set (swap)
 
 # Skill rotation cooldowns (seconds)
 SKILL_2_COOLDOWN = 1.5                           # Right-click skill interval
+SKILL_3_COOLDOWN = 4.0                           # Middle-click skill interval
 SKILL_ROTATION_COOLDOWN = 2.0                    # Interval between Q/W/E/R/T casts
 
 SKILL_SWAP_INTERVAL = 0                          # Press KEY_SKILL_SWAP this often in COMBAT (0 = never)
@@ -100,6 +105,7 @@ BOSS_TIMEOUT = 180.0
 TARGET_RADIUS = 60             # pixels; a target that moves further than this gets a fresh timer
 TARGET_IGNORE_DURATION = 10.0  # how long to ignore a spot after giving up
 ESCAPE_DURATION = 2.0          # how long to walk away before engaging anything again
+ENEMY_LOST_WAIT = 0.5          # how long to stand still when the enemy being fought is no longer detected
 
 # Show live debug window with bounding boxes and current state.
 # It is only shown if it fits outside the capture area above.

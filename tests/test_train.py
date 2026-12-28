@@ -154,3 +154,64 @@ def test_install_leaves_the_files_of_an_unfinished_one_alone(train, paths, monke
     first_done.set()
     second.join(5)
     assert loaded == ["other"] and contents(paths[1]) == ["new", "old", "other"]
+
+
+def fake_models(train, monkeypatch, old, new, old_names=("enemy", "loot")):
+    """Models whose mAP50 is old for the installed file and new for the other. An exception is raised instead."""
+    def load(path):
+        installed = path.endswith("best.pt")
+        result = old if installed else new
+
+        def val(**kwargs):
+            if isinstance(result, Exception):
+                raise result
+            return types.SimpleNamespace(box=types.SimpleNamespace(map50=result))
+        return types.SimpleNamespace(names=old_names if installed else ("enemy", "loot"), val=val)
+    monkeypatch.setattr(train, "YOLO", load)
+
+
+def no_question(prompt):
+    raise AssertionError("asked")
+
+
+def nobody_there(prompt):
+    raise EOFError
+
+
+@pytest.mark.parametrize("new", [0.5, 0.6])
+def test_equal_or_better_model_is_installed_without_asking(train, paths, monkeypatch, new):
+    fake_models(train, monkeypatch, 0.5, new)
+    assert train.should_install(*paths, "data.yaml", "cpu", no_question)
+
+
+@pytest.mark.parametrize("ask, install", [(lambda p: "", False), (lambda p: "n", False), (lambda p: " Y ", True),
+                                          (nobody_there, False)])
+def test_worse_model_needs_confirmation(train, paths, monkeypatch, ask, install):
+    fake_models(train, monkeypatch, 0.6, 0.5)
+    assert train.should_install(*paths, "data.yaml", "cpu", ask) == install
+
+
+def test_models_that_cannot_be_compared_are_installed(train, paths, monkeypatch, capsys):
+    fake_models(train, monkeypatch, RuntimeError("broken"), 0.5)
+    assert train.should_install(*paths, "data.yaml", "cpu", no_question)
+    fake_models(train, monkeypatch, 0.9, 0.5, old_names=("enemy",))
+    assert train.should_install(*paths, "data.yaml", "cpu", no_question)
+    assert capsys.readouterr().out.count("[WARN]") == 2
+    paths[1].unlink()
+    assert train.should_install(*paths, "data.yaml", "cpu", no_question)
+
+
+@pytest.mark.parametrize("install", [True, False])
+def test_training_only_replaces_the_model_if_wanted(train, paths, monkeypatch, tmp_path, install):
+    best, target = paths
+    (tmp_path / "data.yaml").touch()
+    trained = []
+    model = types.SimpleNamespace(train=lambda **kwargs: trained.append(kwargs),
+                                  trainer=types.SimpleNamespace(best=str(best)))
+    monkeypatch.setattr(train, "YOLO", lambda path: model)
+    monkeypatch.setattr(train, "ROOT", tmp_path)
+    monkeypatch.setattr(train, "should_install", lambda *args: install)
+    monkeypatch.setattr(sys, "argv", ["train.py", "--data", str(tmp_path / "data.yaml"), "--device", "cpu"])
+    train.main()
+    assert trained[0]["imgsz"] == 960
+    assert target.read_text() == ("new" if install else "old")

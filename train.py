@@ -78,23 +78,55 @@ def install_weights(best, target):
     print(f"[INFO] Training complete. Installed {target}")
 
 
+def score(path, data, device):
+    """Return the model's mAP50 on the validation images, at the image size it was trained with."""
+    return float(YOLO(str(path)).val(data=str(data), split="val", device=device, plots=False).box.map50)
+
+
+def should_install(best, target, data, device, ask=input):
+    """Compare the new model with the installed one, and ask before replacing it with a worse one."""
+    if not target.exists():
+        return True
+    try:
+        if YOLO(str(target)).names != YOLO(str(best)).names:
+            print("[WARN] The installed model has other classes, so the two can't be compared.")
+            return True
+        old, new = score(target, data, device), score(best, data, device)
+    except Exception as error:
+        print(f"[WARN] The new model couldn't be compared with the installed one ({error!r}).")
+        return True
+    print(f"[INFO] mAP50 on the validation images: installed model {old:.3f}, new model {new:.3f}")
+    if new >= old:
+        return True
+    print("[WARN] The new model scores worse. If the installed one was trained on some of these images, its score "
+          "is too high.")
+    try:
+        return ask("Install the new model anyway? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:  # nobody there to answer
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description="Train the detector on dataset/data.yaml")
     parser.add_argument("--data", default=str(ROOT / "dataset" / "data.yaml"))
     parser.add_argument("--model", default="yolo11n.pt", help="base model, e.g. yolo11s.pt for small objects")
     parser.add_argument("--epochs", type=int, default=50)
-    parser.add_argument("--imgsz", type=int, default=640)
-    parser.add_argument("--batch", type=int, default=16, help="lower this if the GPU runs out of memory")
+    parser.add_argument("--imgsz", type=int, default=960, help="lower this for more FPS; small enemies need a high value")
+    parser.add_argument("--batch", type=int, default=8, help="lower this if the GPU runs out of memory")
     parser.add_argument("--device", default="", help="e.g. 0 or cpu (default: GPU if available)")
     args = parser.parse_args()
 
     if not Path(args.data).exists():
         raise SystemExit(f"{args.data} not found. See Step 4 of INSTRUCTIONS.md to build a dataset.")
 
-    model = YOLO(args.model)
+    model, device, target = YOLO(args.model), pick_device(args.device), ROOT / "weights" / "best.pt"
     model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
-                device=pick_device(args.device))
-    install_weights(Path(model.trainer.best), ROOT / "weights" / "best.pt")
+                device=device)
+    best = Path(model.trainer.best)
+    if should_install(best, target, args.data, device):
+        install_weights(best, target)
+    else:
+        print(f"[INFO] Kept the installed model. The new one is {best}")
 
 
 if __name__ == "__main__":

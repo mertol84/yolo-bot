@@ -38,6 +38,7 @@ class ARPGBot:
         self.state = "EXPLORE"
         self.frame = None  # the last one, for screenshots; None if another window was seen covering it
         self.last_skill2_time = 0.0
+        self.last_skill3_time = 0.0
         self.last_rotation_time = 0.0
         self.last_swap_time = 0.0
         self.last_flask = {}
@@ -54,9 +55,10 @@ class ARPGBot:
         self.health = logic.HealthMonitor(config.HEAL_COOLDOWN, config.HEAL_MAX_ATTEMPTS,
                                           config.HEAL_RETRY_DELAY, config.LOW_HP_PAUSE_AFTER)
         self.engagement = logic.Engagement(
-            config.SCREEN_CENTER,
+            config.CHARACTER_POS,
             {"LOOT": config.LOOT_TIMEOUT, "COMBAT": config.ENEMY_TIMEOUT, "BOSS": config.BOSS_TIMEOUT},
-            boss_classes, config.TARGET_RADIUS, config.TARGET_IGNORE_DURATION, config.ESCAPE_DURATION)
+            boss_classes, config.TARGET_RADIUS, config.TARGET_IGNORE_DURATION, config.ESCAPE_DURATION,
+            config.ENEMY_LOST_WAIT)
         self.camera = logic.CameraMotion()
         self.explorer = logic.Explorer(config.EXPLORE_HEADING_SECONDS, config.STUCK_CHECK_INTERVAL,
                                        config.STUCK_DIFF_THRESHOLD)
@@ -173,7 +175,7 @@ class ARPGBot:
         if choice.gave_up_on:
             self.session.event("target_timeout", f"Gave up on '{choice.gave_up_on.label}' at "
                                f"{choice.gave_up_on.center} after {choice.after}s, moving on", shot, logging.WARNING)
-        if choice.target:
+        if choice.state:
             self.explorer.interrupted()
             return choice.state, choice.target
 
@@ -193,7 +195,7 @@ class ARPGBot:
             self.explore(dodge=True)
         elif state == "EXPLORE":
             self.explore()
-        else:
+        else:  # HOLD or WAIT
             self.input.wait(0.1)
 
     def pick_up(self, target):
@@ -208,6 +210,9 @@ class ARPGBot:
         if now - self.last_skill2_time > config.SKILL_2_COOLDOWN:
             if self.input.click(config.MOUSE_SKILL_2):
                 self.last_skill2_time = now
+        if config.MOUSE_SKILL_3 and now - self.last_skill3_time > config.SKILL_3_COOLDOWN:
+            if self.input.click(config.MOUSE_SKILL_3):
+                self.last_skill3_time = now
         if self.skill_keys and now - self.last_rotation_time > config.SKILL_ROTATION_COOLDOWN:
             if self.input.press(self.skill_keys[self.skill_index % len(self.skill_keys)]):
                 self.skill_index += 1
@@ -227,7 +232,7 @@ class ARPGBot:
             self.explorer.walked(duration)
 
     def move_character(self, dx, dy, duration, dodge=False):
-        """Move by an offset from the screen centre using the configured MOVE_MODE."""
+        """Move by an offset from the character using the configured MOVE_MODE."""
         if config.MOVE_MODE == "wasd":
             keys = []
             if abs(dx) > 40:
@@ -239,7 +244,7 @@ class ARPGBot:
             return self.input.hold(keys, duration)
 
         button = config.MOUSE_FORCE_MOVE if config.MOVE_MODE == "force_move" else config.MOUSE_MOVE_CLICK
-        x, y = config.SCREEN_CENTER[0] + dx, config.SCREEN_CENTER[1] + dy
+        x, y = config.CHARACTER_POS[0] + dx, config.CHARACTER_POS[1] + dy
         if not self.input.move_to(x, y):
             return False
         if dodge:

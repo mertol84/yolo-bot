@@ -1,6 +1,6 @@
 # ARPG YOLO State Machine Bot (Windows)
 
-A Python bot that watches your Windows screen, uses YOLO for real-time object detection, and runs a state machine (`HEAL`, `COMBAT`, `LOOT`, `UNSTUCK`, `EXPLORE`, `WAIT`) to playtest your ARPG like a real player.
+A Python bot that watches your Windows screen, uses YOLO for real-time object detection, and runs a state machine (`HEAL`, `COMBAT`, `LOOT`, `HOLD`, `UNSTUCK`, `EXPLORE`, `WAIT`) to playtest your ARPG like a real player.
 
 Only use it on a game you own or have permission to automate. Combat and looting need a model trained on your game; none is included.
 
@@ -18,7 +18,7 @@ Only use it on a game you own or have permission to automate. Combat and looting
 
 ## Pre-Configured Game Keybinds
 Set in **`config.py`**:
-- **Used by default:** movement, dodge (`SPACE`), skills (`MOUSE 1/2`, `Q/W/E/R/T`), life flask (`1`), pick up (`MOUSE 1`).
+- **Used by default:** movement, dodge (`SPACE`), skills (`MOUSE 1/2/3`, `Q/W/E/R/T`), life flask (`1`), pick up (`MOUSE 1`).
 - **Available but off:** other flasks (`UTILITY_FLASK_COOLDOWNS`), skill swap (`SKILL_SWAP_INTERVAL`), item highlight (`HOLD_HIGHLIGHT_WHILE_LOOTING`).
 - **Never pressed:** inventory, map, chat and other UI keys. They are listed as comments for reference.
 

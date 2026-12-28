@@ -291,3 +291,42 @@ def test_unknown_health_does_not_count_towards_giving_up():
     assert {h.update(None, t) for t in range(20, 100)} == {None}
     results = {t: h.update(True, t) for t in range(100, 111)}
     assert [t for t, r in results.items() if r == "give_up"] == [110]  # 20 s before + 10 s after
+
+
+def holding():
+    e = engagement()
+    e.lost_wait = 0.5
+    return e
+
+
+def test_lost_enemy_is_waited_for_before_looting_or_leaving():
+    e = holding()
+    loot = [target(960, "loot")]
+    assert e.choose([target(900)], loot, 0).state == "COMBAT"
+    assert e.choose([], loot, 0.25) == logic.Choice("HOLD")
+    assert e.choose([], [], 0.4).state == "HOLD"
+    assert e.choose([], loot, 0.5).state == "LOOT"
+    assert e.choose([], [], 0.6).state is None  # only enemies are waited for
+
+
+def test_flickering_target_is_still_abandoned_on_time():
+    played = play(holding(), 0, 25, lambda i: ([] if i % 2 else [target(900)], []))
+    assert gave_up_at(played)[0] == 20
+    assert all(c.state is None for t, c in played if 20 < t < 22)
+
+
+def test_reset_ends_the_wait_for_a_lost_enemy():
+    e = holding()
+    e.choose([target(900)], [], 0)
+    e.reset()
+    assert e.choose([], [], 0.1).state is None
+
+
+def test_character_position_and_force_move_are_validated(monkeypatch):
+    monkeypatch.setattr(config, "CHARACTER_POS", (config.MONITOR["width"], 10))
+    assert "CHARACTER_POS" in logic.validate_config(config)[0]
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "MOVE_MODE", "force_move")
+    assert "MOUSE_SKILL_3" in logic.validate_config(config)[0]
+    monkeypatch.setattr(config, "MOUSE_SKILL_3", None)
+    assert logic.validate_config(config, buttons=["left", "right", "middle"]) == []
