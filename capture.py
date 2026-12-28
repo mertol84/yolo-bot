@@ -10,7 +10,7 @@ import mss
 import numpy as np
 
 import config
-from game_input import GameWindow
+from game_input import GameWindow, on_key_press
 from session import save_image
 
 
@@ -23,13 +23,17 @@ def main():
     out = Path(__file__).resolve().parent / "dataset" / "raw"
     out.mkdir(parents=True, exist_ok=True)
     stop, paused = threading.Event(), threading.Event()
-    keyboard.add_hotkey(config.HOTKEY_KILL_SWITCH, stop.set)
-    keyboard.add_hotkey(config.HOTKEY_TOGGLE_PAUSE, lambda: paused.clear() if paused.is_set() else paused.set())
+    on_key_press(config.HOTKEY_KILL_SWITCH, stop.set)
+    on_key_press(config.HOTKEY_TOGGLE_PAUSE, lambda: paused.clear() if paused.is_set() else paused.set())
 
     window = GameWindow(config.GAME_WINDOW_TITLE)
-    print("Click into your game window. Capture starts in 3 seconds.")
+    print("Click into your game window and stay there. Capture starts in about 4 seconds.")
     stop.wait(3)
-    while not stop.is_set() and not window.try_lock():
+    while not stop.is_set():
+        title = window.try_lock()
+        if title:
+            print(f"Capturing while '{title}' is focused.")
+            break
         stop.wait(0.2)
 
     saved, next_shot = 0, time.monotonic()

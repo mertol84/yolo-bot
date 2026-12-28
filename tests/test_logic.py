@@ -1,6 +1,7 @@
 import random
 import types
 
+import cv2
 import numpy as np
 
 import config
@@ -186,3 +187,70 @@ def test_config_validation():
     bad.HP_PIXEL, bad.MOVE_MODE = (1500, 200), "fly"
     assert len(logic.validate_config(bad)) == 2
     assert logic.validate_config(config, valid_keys={"space"})
+
+
+def test_low_health_needs_a_red_pixel():
+    def low(bgr):
+        return logic.is_low_health(np.full((20, 20, 3), bgr, np.uint8), (10, 10), 100, 40)
+    assert not low((0, 0, 220)) and not low((60, 60, 200))
+    assert low((0, 0, 40))        # dark
+    assert low((130, 130, 130))   # grey background of an emptied bar
+    assert low((255, 255, 255)) and low((40, 200, 210))
+
+
+def scenery():
+    """A textured world, and a function returning the 1920x1080 view of it with a fixed HUD."""
+    rng = np.random.default_rng(0)
+    world = cv2.GaussianBlur(rng.integers(0, 255, (2000, 3000, 3), np.uint8), (0, 0), 12)
+    world = cv2.normalize(world, None, 0, 160, cv2.NORM_MINMAX)
+    hud = rng.integers(0, 255, (180, 1920, 3), np.uint8)
+
+    def view(x, y):
+        image = world[y:y + 1080, x:x + 1920].copy()
+        image[900:] = hud
+        return image
+    return view
+
+
+def test_camera_motion_is_measured_despite_the_hud():
+    view = scenery()
+    camera = logic.CameraMotion()
+    assert camera.shift(view(500, 400)) == (0, 0)
+    for x, y, expected in ((500, 400, (0, 0)), (560, 400, (-60, 0)), (400, 500, (160, -100))):
+        np.testing.assert_allclose(camera.shift(view(x, y)), expected, atol=4)
+    camera.reset()
+    assert camera.shift(view(0, 0)) == (0, 0)
+
+
+def test_small_camera_steps_add_up():
+    view = scenery()
+    camera = logic.CameraMotion()
+    steps = [camera.shift(view(200 + 20 * i, 400)) for i in range(26)]
+    np.testing.assert_allclose(np.sum(steps, axis=0), (-500, 0), atol=20)
+
+
+def test_flat_frames_report_no_motion():
+    camera = logic.CameraMotion()
+    assert {camera.shift(np.full((1080, 1920, 3), 90, np.uint8)) for _ in range(3)} == {(0, 0)}
+
+
+def test_unrelated_frames_report_no_motion():
+    rng = np.random.default_rng(0)
+    camera = logic.CameraMotion()
+    for _ in range(3):
+        assert camera.shift(rng.integers(0, 255, (1080, 1920, 3), np.uint8)) == (0, 0)
+
+
+def test_abandoned_spot_follows_the_camera():
+    e = engagement()
+    assert gave_up_at(play(e, 0, 4.25, lambda i: ([], [target(1000, "loot")]))) == [4]
+    for _ in range(10):
+        e.pan(-30, 0)
+    assert e.choose([], [target(700, "loot")], 7).state is None     # the same loot, now elsewhere on screen
+    assert e.choose([], [target(1000, "loot")], 7.25).state == "LOOT"  # new loot at the old position
+
+
+def test_hotkeys_must_be_single_keys():
+    bad = types.SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
+    bad.HOTKEY_KILL_SWITCH = "ctrl+f9"
+    assert len(logic.validate_config(bad)) == 1

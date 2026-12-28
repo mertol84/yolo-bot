@@ -28,7 +28,7 @@ Before training your custom model, make sure the environment and hotkeys work.
 2. Double-click **`run.bat`**.
    - On the first run, it automatically creates a Python virtual environment (`venv`) and installs all libraries listed in `requirements.txt` (`ultralytics`, `mss`, `opencv-python`, `pydirectinput`, `numpy`, `keyboard`).
    - Because `weights/best.pt` does not exist yet, `bot.py` will automatically download `yolo11n.pt` as a fallback so you can test the loop immediately.
-3. You have **3 seconds** to click into your game window. The bot locks onto that window and only sends input while it is focused. To make it wait for a specific window, set `GAME_WINDOW_TITLE` in `config.py`.
+3. You have **3 seconds** to click into your game window. The bot locks onto the first window that then stays focused for a second (check the title it prints), and only sends input while that window is focused. To make it wait for a specific window, set `GAME_WINDOW_TITLE` in `config.py`.
 4. Test the safety controls:
    - Press **`F8`** to pause/resume the bot at any time.
    - Press **`F9`** to trigger the immediate kill switch.
@@ -79,6 +79,7 @@ These are the game's binds. The bot uses the movement, skill, life flask and pic
      ```python
      HP_PIXEL = (950, 200)       # (y, x)
      HP_RED_THRESHOLD = 100      # Triggers HEAL (Flask 1) when Red drops below 100
+     HP_RED_MARGIN = 40          # ...or when Red isn't at least 40 above Green and Blue
      ```
    - Coordinates are measured from the top-left of the `MONITOR` area, not the whole screen.
 4. **Optional:** `UTILITY_FLASK_COOLDOWNS`, `SKILL_SWAP_INTERVAL`, `HOLD_HIGHLIGHT_WHILE_LOOTING`, and the exploration and target timeouts.
@@ -166,7 +167,7 @@ Choose one with `--model`, for example `python train.py --model yolo11s.pt`:
 
 ### How the State Machine Behaves
 On every frame, `bot.py` evaluates priorities in this exact order. If the screen is nearly black (`DARK_SCREEN_THRESHOLD`), it does nothing (`WAIT`):
-1. **`HEAL`**: Triggered if `HP_PIXEL` red value drops below `HP_RED_THRESHOLD` -> presses Flask `1`. After 3 presses without recovery it backs off for 10 seconds and carries on. If health still reads low after 45 seconds, the bot pauses until you press `F8`.
+1. **`HEAL`**: Triggered if `HP_PIXEL` red value drops below `HP_RED_THRESHOLD`, or is less than `HP_RED_MARGIN` above green and blue -> presses Flask `1`. After 3 presses without recovery it backs off for 10 seconds and carries on. If health still reads low after 45 seconds, the bot pauses until you press `F8`.
 2. **`COMBAT`**: Triggered if any `ENEMY_CLASSES` are detected -> aims at the closest enemy, uses Skill 1 (`MOUSE 1`), Skill 2 (`MOUSE 2`) on cooldown, and cycles Skills 3–7 (`Q/W/E/R/T`). It gives up after 20 seconds on the same enemy if that enemy stays in one spot (180 for bosses).
 3. **`LOOT`**: Triggered if no enemies are present and `LOOT_CLASSES` are detected -> clicks `MOUSE 1` on the closest loot item. It gives up on an item after 4 seconds.
 4. **`UNSTUCK`**: Triggered in `EXPLORE` mode if the screen barely changes over `STUCK_CHECK_INTERVAL` seconds -> dodge rolls (`SPACE`) in a new direction and remembers that the old one was blocked.
@@ -197,4 +198,6 @@ On every frame, `bot.py` evaluates priorities in this exact order. If the screen
 | CUDA Out of Memory during training | GPU VRAM limit exceeded | Run `python train.py --batch 8` (or `--batch 4`). |
 | Bot does nothing | Game window not focused, or the screen counts as a loading screen | Click into the game. In very dark areas, lower `DARK_SCREEN_THRESHOLD`. |
 | Bot pauses itself | Character died, or `HP_PIXEL` is wrong | Check the `low_hp_pause` screenshot in `logs/`, then press `F8`. |
+| Bot ignores objects or doesn't move in part of the screen | `MONITOR` is larger than the game window, or another window covers it | Set `MONITOR` to the values in the console warning, and move other windows away. |
+| `no kernel image is available` | The PyTorch build doesn't support your graphics card | Run `install_gpu.bat` again; it tests the card and picks a matching build. |
 | Training uses the CPU despite an NVIDIA GPU | CPU-only PyTorch is installed | Run `install_gpu.bat`. |

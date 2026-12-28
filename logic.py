@@ -37,11 +37,16 @@ def to_screen(x, y, region, margin=5):
     return region["left"] + x, region["top"] + y
 
 
-def is_low_health(frame, hp_pixel, red_threshold):
-    """Median red of a 3x3 patch, so one noisy pixel can't trigger a heal. Frame is BGR."""
+def is_low_health(frame, hp_pixel, red_threshold, red_margin):
+    """True unless the pixel is bright and clearly red: an emptied bar can be grey or white.
+
+    Uses the median of a 3x3 patch, so one noisy pixel can't trigger a heal. Frame is BGR.
+    """
     y, x = hp_pixel
-    patch = frame[max(y - 1, 0):y + 2, max(x - 1, 0):x + 2, 2]
-    return float(np.median(patch)) < red_threshold
+    patch = frame[max(y - 1, 0):y + 2, max(x - 1, 0):x + 2].astype(int)
+    red = patch[:, :, 2]
+    excess = red - patch[:, :, :2].max(axis=2)
+    return bool(np.median(red) < red_threshold or np.median(excess) < red_margin)
 
 
 def is_dark(frame, threshold):
@@ -84,6 +89,9 @@ def validate_config(cfg, valid_keys=None):
         errors.append(f"HP_PIXEL {cfg.HP_PIXEL} is outside the capture region. It is (y, x), not (x, y).")
     if cfg.MOVE_MODE not in ("click", "force_move", "wasd"):
         errors.append(f"MOVE_MODE '{cfg.MOVE_MODE}' must be 'click', 'force_move' or 'wasd'.")
+    for name in ("HOTKEY_TOGGLE_PAUSE", "HOTKEY_KILL_SWITCH"):
+        if "+" in getattr(cfg, name) or "," in getattr(cfg, name):
+            errors.append(f"{name} '{getattr(cfg, name)}' must be a single key, not a combination.")
     if valid_keys is not None:
         used = [cfg.KEY_LIFE_FLASK, cfg.KEY_DODGE, cfg.KEY_SKILL_SWAP, cfg.KEY_HIGHLIGHT_ITEMS,
                 *cfg.KEYS_SKILLS, *cfg.KEYS_WASD.values(), *cfg.UTILITY_FLASK_COOLDOWNS]
@@ -173,6 +181,19 @@ class Engagement:
         self._ignored = []  # (state, point, expiry)
         self._escape_until = -math.inf
 
+    def pan(self, dx, dy):
+        """Move remembered positions along with the scenery when the camera moves.
+
+        Timer anchors stay in screen coordinates on purpose: getting closer to a target moves it on
+        screen, which restarts its timer, so the walk there doesn't count against it.
+        """
+        if not dx and not dy:
+            return
+        self._ignored = [(state, (x + dx, y + dy), expiry) for state, (x, y), expiry in self._ignored]
+        for track in self._tracks:
+            d = track.detection
+            track.detection = d._replace(x1=d.x1 + dx, y1=d.y1 + dy, x2=d.x2 + dx, y2=d.y2 + dy)
+
     def choose(self, enemies, loot, now):
         if self._current and now - self._last_now <= self.GAP:
             self._current.engaged += now - self._last_now
@@ -229,6 +250,36 @@ class Engagement:
     def _is_ignored(self, track):
         return any(state == track.state and math.dist(track.detection.center, point) <= self.radius
                    for state, point, _ in self._ignored)
+
+
+class CameraMotion:
+    """Estimates how far the scenery moved on screen since the previous frame."""
+
+    # Frames are shrunk to this. phaseCorrelate pads other sizes, and padding to an odd size skews every result.
+    SIZE = (216, 120)
+    MIN_RESPONSE = 0.3  # match quality (about 0-1) below which the estimate is not trusted
+    MIN_CONTRAST = 1.0  # a flat picture shows no motion and gives random estimates
+
+    def __init__(self):
+        self.window = cv2.createHanningWindow(self.SIZE, cv2.CV_32F)
+        self.reset()
+
+    def reset(self):
+        self.prev = None
+
+    def shift(self, frame):
+        """Return (dx, dy) in frame pixels, or (0, 0) if it can't be told."""
+        h, w = frame.shape[:2]
+        # Only the middle: the HUD around the edges never moves and would hide the motion.
+        view = frame[h // 10:h * 3 // 4, w * 3 // 20:w * 17 // 20]
+        small = cv2.resize(cv2.cvtColor(view, cv2.COLOR_BGR2GRAY), self.SIZE, interpolation=cv2.INTER_AREA)
+        prev, self.prev = self.prev, small.astype(np.float32)
+        if prev is None or min(prev.std(), self.prev.std()) < self.MIN_CONTRAST:
+            return 0.0, 0.0
+        (dx, dy), response = cv2.phaseCorrelate(prev, self.prev, self.window)
+        if response < self.MIN_RESPONSE:
+            return 0.0, 0.0
+        return dx * view.shape[1] / self.SIZE[0], dy * view.shape[0] / self.SIZE[1]
 
 
 class Explorer:

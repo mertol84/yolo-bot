@@ -2,6 +2,7 @@ import json
 import threading
 import time
 
+import cv2
 import numpy as np
 import pytest
 
@@ -213,3 +214,52 @@ def test_loading_screen_clears_the_map_but_pausing_does_not(bot, frame):
     assert bot.explorer.visits
     bot.decide(np.zeros_like(frame), [], [], 101)
     assert not bot.explorer.visits and bot.explorer.pos == (0.0, 0.0)
+
+
+def test_objects_outside_the_game_window_are_ignored(bot, pdi, frame):
+    bot.window.area = (0, 0, 1280, 720)
+    bot.model.found = [(1, 1500, 300)]  # an "item" in a browser beside the game
+    bot.step(frame)
+    assert bot.state == "EXPLORE"
+    assert not bot.input.click_at(1500, 300, "left") and ("move", 1500, 300) not in pdi.calls
+
+
+def test_abandoned_loot_is_not_retried_after_the_camera_moves(bot):
+    world = np.random.default_rng(0).integers(40, 160, (90, 130, 3), np.uint8)
+    world = cv2.resize(world, (2600, 1800), interpolation=cv2.INTER_CUBIC)
+    y, x = config.HP_PIXEL
+
+    def decide(camera_x, now):
+        image = world[300:1380, camera_x:camera_x + 1920].copy()
+        image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
+        left = 1200 - camera_x
+        return bot.decide(image, [], [logic.Detection(left - 10, 490, left + 10, 510, 0.9, "loot")], now)[0]
+
+    states = [decide(200, now / 2) for now in range(9)]
+    assert states[0] == "LOOT" and states[-1] == "EXPLORE"
+    assert {decide(200 + 50 * i, 4 + i * 0.4) for i in range(1, 11)} == {"EXPLORE"}
+
+
+def test_closed_debug_window_stays_closed(bot, frame, monkeypatch):
+    import bot as module
+    shown, visible = [], [1.0]
+    monkeypatch.setattr(module.cv2, "imshow", lambda title, image: shown.append(title))
+    monkeypatch.setattr(module.cv2, "getWindowProperty", lambda title, prop: visible[0])
+    bot.debug_pos = (1920, 0, 640, 360)
+    bot.step(frame)
+    bot.step(frame)
+    assert len(shown) == 2
+    visible[0] = -1.0
+    bot.step(frame)
+    visible[0] = 1.0
+    bot.step(frame)
+    assert len(shown) == 2 and bot.debug_pos is None
+
+
+def test_warns_if_capture_area_is_larger_than_the_game(bot):
+    log = bot.session.dir / "bot.log"
+    bot.check_capture_area()
+    assert "MONITOR covers" not in log.read_text()
+    bot.window.area = (0, 0, 1280, 720)
+    bot.check_capture_area()
+    assert "MONITOR covers" in log.read_text()

@@ -8,7 +8,7 @@ MONITOR = {"top": 0, "left": 0, "width": 1920, "height": 1080}
 SCREEN_CENTER = (MONITOR["width"] // 2, MONITOR["height"] // 2)
 
 # Part of the game's window title, e.g. "My ARPG". Leave empty to lock onto whichever
-# window is focused when the 3-second countdown ends.
+# window stays focused for a second after the 3-second countdown.
 GAME_WINDOW_TITLE = ""
 
 # Path to your trained YOLO weights (falls back to 'yolo11n.pt' if not found)
@@ -26,6 +26,7 @@ BOSS_CLASSES = {"boss"}  # Subset of ENEMY_CLASSES that gets the longer BOSS_TIM
 # Adjust to a pixel inside your HP bar/orb (~30-40% mark) that is bright red when full
 HP_PIXEL = (950, 200)
 HP_RED_THRESHOLD = 100
+HP_RED_MARGIN = 40  # red must also beat green and blue by this much, or HP counts as low
 
 # Healing limits, so an empty flask or wrong HP_PIXEL can't lock up the bot
 HEAL_COOLDOWN = 1.0         # seconds between flask presses
@@ -79,7 +80,7 @@ HOLD_HIGHLIGHT_WHILE_LOOTING = False             # Hold the highlight key while 
 # ==============================================================================
 # BOT CONTROLS & DEBUG
 # ==============================================================================
-# Global hotkeys
+# Global hotkeys (single keys, not combinations)
 HOTKEY_TOGGLE_PAUSE = "f8"
 HOTKEY_KILL_SWITCH = "f9"
 

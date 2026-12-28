@@ -47,7 +47,7 @@ class FakeBackend(types.ModuleType):
 
 backend = FakeBackend()
 sys.modules["pydirectinput"] = backend
-sys.modules["keyboard"] = types.SimpleNamespace(add_hotkey=lambda *a: None, unhook_all=lambda: None)
+sys.modules["keyboard"] = types.SimpleNamespace(hook_key=lambda *a: None, unhook_all=lambda: None)
 sys.modules["ultralytics"] = types.SimpleNamespace(YOLO=None)
 
 
@@ -55,6 +55,7 @@ class FakeWindow:
     def __init__(self, title=""):
         self.has_focus = True
         self.alive = True
+        self.area = (0, 0, 3000, 2000)
 
     def try_lock(self):
         return "Game"
@@ -64,6 +65,13 @@ class FakeWindow:
 
     def focused(self):
         return self.has_focus
+
+    def client_area(self):
+        return self.area
+
+    def contains(self, x, y):
+        left, top, right, bottom = self.area
+        return left <= x < right and top <= y < bottom
 
 
 class FakeModel:

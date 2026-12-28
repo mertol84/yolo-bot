@@ -13,7 +13,7 @@ from ultralytics import YOLO
 
 import config
 import logic
-from game_input import DEBUG_TITLE, GameInput, GameWindow
+from game_input import DEBUG_TITLE, GameInput, GameWindow, on_key_press
 from session import Session
 
 # Reduce pydirectinput default delay for faster ARPG reactions
@@ -39,6 +39,7 @@ class ARPGBot:
         self.last_flask = {}
         self.skill_index = 0
         self.debug_pos = None
+        self.debug_shown = False
 
         # Model labels are lowercased too, so capitals in config.py don't matter.
         self.enemy_classes, self.loot_classes, boss_classes = (
@@ -51,6 +52,7 @@ class ARPGBot:
             config.SCREEN_CENTER,
             {"LOOT": config.LOOT_TIMEOUT, "COMBAT": config.ENEMY_TIMEOUT, "BOSS": config.BOSS_TIMEOUT},
             boss_classes, config.TARGET_RADIUS, config.TARGET_IGNORE_DURATION, config.ESCAPE_DURATION)
+        self.camera = logic.CameraMotion()
         self.explorer = logic.Explorer(config.EXPLORE_HEADING_SECONDS, config.STUCK_CHECK_INTERVAL,
                                        config.STUCK_DIFF_THRESHOLD)
         self.skill_keys, dropped = logic.split_skill_keys(config.KEYS_SKILLS, config.MOVE_MODE, config.KEYS_WASD)
@@ -63,8 +65,8 @@ class ARPGBot:
             self.log.warning("WASD mode: skills on %s are disabled because those keys move the character.", dropped)
 
         self.model = self.load_model()
-        keyboard.add_hotkey(config.HOTKEY_TOGGLE_PAUSE, self.toggle_pause)
-        keyboard.add_hotkey(config.HOTKEY_KILL_SWITCH, self.stop)
+        on_key_press(config.HOTKEY_TOGGLE_PAUSE, self.toggle_pause)
+        on_key_press(config.HOTKEY_KILL_SWITCH, self.stop)
 
     def load_model(self):
         path = ROOT / config.MODEL_PATH
@@ -104,6 +106,7 @@ class ARPGBot:
         """Forget timers after an interruption so old readings aren't compared with new ones."""
         self.health.reset()
         self.engagement.reset()
+        self.camera.reset()
         self.explorer.interrupted()
 
     # --- Perception -----------------------------------------------------------
@@ -127,7 +130,8 @@ class ARPGBot:
             self.explorer.new_area()
             return "WAIT", None
 
-        low = logic.is_low_health(frame, config.HP_PIXEL, config.HP_RED_THRESHOLD)
+        self.engagement.pan(*self.camera.shift(frame))
+        low = logic.is_low_health(frame, config.HP_PIXEL, config.HP_RED_THRESHOLD, config.HP_RED_MARGIN)
         action = self.health.update(low, now)
         if action == "give_up":
             self.health.reset()
@@ -234,10 +238,15 @@ class ARPGBot:
             self.stop("ESC in debug window")
 
     def draw_debug(self, results):
+        if self.debug_pos and self.debug_shown and cv2.getWindowProperty(DEBUG_TITLE, cv2.WND_PROP_VISIBLE) < 1:
+            # imshow would reopen it at a default position, maybe over the game.
+            self.debug_pos = None
+            self.log.info("Debug window closed; it stays off until the next start.")
         if self.debug_pos:
             annotated = results.plot()
             cv2.putText(annotated, f"STATE: {self.state}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2)
             cv2.imshow(DEBUG_TITLE, cv2.resize(annotated, self.debug_pos[2:]))
+            self.debug_shown = True
 
     # --- Main loop ------------------------------------------------------------
     def wait_for_game(self):
@@ -245,7 +254,7 @@ class ARPGBot:
                       config.MOVE_MODE, config.KEY_LIFE_FLASK, self.skill_keys)
         self.log.info("%s = pause/resume | %s = kill switch | mouse to the top-left screen corner = stop",
                       config.HOTKEY_TOGGLE_PAUSE.upper(), config.HOTKEY_KILL_SWITCH.upper())
-        self.log.info("Starting in 3 seconds. Click into your game window now.")
+        self.log.info("Starting in 3 seconds. Click into your game window now and stay there.")
         self.stop_event.wait(3)
         warned = False
         while not self.stop_event.is_set():
@@ -258,10 +267,20 @@ class ARPGBot:
                 warned = True
             self.stop_event.wait(0.2)
 
+    def check_capture_area(self):
+        left, top, right, bottom = self.window.client_area()
+        region = config.MONITOR
+        if (region["left"] < left or region["top"] < top or region["left"] + region["width"] > right
+                or region["top"] + region["height"] > bottom):
+            self.log.warning("MONITOR covers more than the game, whose picture is at left=%d, top=%d, width=%d, "
+                             "height=%d. Anything outside it is ignored; set MONITOR to match.",
+                             left, top, right - left, bottom - top)
+
     def step(self, frame):
         started = time.monotonic()
         self.frame = frame
         results, enemies, loot = self.detect(frame)
+        enemies, loot = ([d for d in found if self.input.in_game(*d.center)] for found in (enemies, loot))
         now = time.monotonic()
         self.state, target = self.decide(frame, enemies, loot, now)
         self.act(self.state, target, frame, now)
@@ -290,6 +309,7 @@ class ARPGBot:
         try:
             self.wait_for_game()
             with mss.mss() as sct:
+                self.check_capture_area()  # after mss, which switches Windows to real pixel coordinates
                 self.setup_debug_window(sct.monitors[1:])
                 self.loop(sct)
         except pydirectinput.FailSafeException:
