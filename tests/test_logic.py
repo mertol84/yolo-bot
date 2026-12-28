@@ -101,26 +101,69 @@ def test_reset_forgets_everything():
     assert e.choose([], [target(900, "loot")], 4.75).state == "LOOT"
 
 
-def test_stuck_detector():
-    s = logic.StuckDetector(interval=2, threshold=2.5)
-    a, b = np.zeros((180, 320, 3), np.uint8), np.full((180, 320, 3), 50, np.uint8)
-    assert [s.check(a, 0), s.check(a, 1), s.check(a, 2), s.check(b, 4)] == [None, None, True, False]
+def explorer():
+    return logic.Explorer(4, stuck_interval=2, stuck_threshold=2.5, rng=random.Random(1))
 
 
-def test_explorer_covers_ground_and_avoids_walls():
-    e = logic.Explorer(4, rng=random.Random(1))
-    for _ in range(300):
+def picture(brightness):
+    return np.full((180, 320, 3), brightness, np.uint8)
+
+
+def walk(e, start, seconds, moving=True, step=0.25):
+    """Walk while the screen changes (moving) or stays the same (against a wall)."""
+    stuck = []
+    for i in range(int(seconds / step)):
+        now = start + i * step
+        stuck.append(e.look(picture(50 + i * 5 % 150 if moving else 50), now))
         e.direction()
-        e.moved(0.35)
+        e.walked(step)
+    return stuck
+
+
+def test_explorer_reports_stuck_only_when_the_screen_is_still():
+    assert not any(walk(explorer(), 0, 10))
+    assert walk(explorer(), 0, 4.25, moving=False) == [i in (8, 16) for i in range(17)]
+
+
+def test_explorer_covers_ground():
+    e = explorer()
+    walk(e, 0, 100)
     assert len(e.visits) > 25  # random jitter around one point would stay in a few cells
 
-    e = logic.Explorer(4, rng=random.Random(1))
+
+def test_boxed_in_explorer_tries_every_direction():
+    e = explorer()
     tried = set()
-    for _ in range(8):  # boxed in: every direction should get tried once
+    for i in range(9):
+        assert e.look(picture(50), i * 2) == (i > 0)
         e.direction()
         tried.add(e.heading)
-        e.hit_wall()
+        e.walked(2)
     assert len(tried) == 8
+
+
+def test_wall_keeps_distance_walked_between_fights():
+    e = explorer()
+    for burst in range(5):  # each walk is too short for a comparison before the next fight
+        walk(e, burst * 10, 1.5)
+        e.interrupted()
+    before_wall = e.pos
+    assert before_wall != (0.0, 0.0)
+    e.look(picture(50), 100)
+    heading = e.HEADINGS.index(e.direction())
+    e.walked(2)
+    assert e.look(picture(50), 102)
+    assert e.pos == before_wall
+    assert e.blocked == {(e._cell(before_wall), heading)}
+
+
+def test_new_area_forgets_the_map():
+    e = explorer()
+    walk(e, 0, 10, moving=False)
+    assert e.visits and e.blocked
+    e.new_area()
+    assert (e.pos, e.visits, e.blocked, e.heading) == ((0.0, 0.0), {}, set(), None)
+    assert not e.look(picture(50), 10)  # not compared with a picture from the old area
 
 
 def test_wasd_drops_conflicting_skill():

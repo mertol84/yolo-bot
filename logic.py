@@ -231,44 +231,53 @@ class Engagement:
                    for state, point, _ in self._ignored)
 
 
-class StuckDetector:
-    def __init__(self, interval, threshold):
-        self.interval = interval
-        self.threshold = threshold
-        self.reset()
-
-    def reset(self):
-        self.prev = None
-        self.last_check = 0.0
-
-    def check(self, frame, now):
-        """Return True (stuck), False (moving) or None (not time to compare yet)."""
-        if self.prev is not None and now - self.last_check < self.interval:
-            return None
-        gray = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 180))
-        prev, self.prev, self.last_check = self.prev, gray, now
-        if prev is None:
-            return None
-        return float(np.mean(cv2.absdiff(prev, gray))) < self.threshold
-
-
 class Explorer:
     """Walks in one direction at a time, preferring areas not visited yet.
 
     Position is only estimated from time spent walking; it is a rough guide, not a map.
+    While walking, call look() with each frame. If the picture has hardly changed since the last
+    comparison, the walk since then is undone and that direction is remembered as blocked.
     """
 
     HEADINGS = [(math.cos(i * math.pi / 4), math.sin(i * math.pi / 4)) for i in range(8)]
 
-    def __init__(self, heading_seconds, cell_seconds=2.0, rng=random):
+    def __init__(self, heading_seconds, stuck_interval, stuck_threshold, cell_seconds=2.0, rng=random):
         self.heading_seconds = heading_seconds
+        self.stuck_interval = stuck_interval
+        self.stuck_threshold = stuck_threshold
         self.cell_seconds = cell_seconds
         self.rng = rng
-        self.pos = self.checkpoint = (0.0, 0.0)
+        self.new_area()
+
+    def new_area(self):
+        """Forget everything: the map no longer matches where the character is."""
+        self.pos = (0.0, 0.0)
         self.heading = None
         self.remaining = 0.0
         self.visits = {}
         self.blocked = set()
+        self.interrupted()
+
+    def interrupted(self):
+        """Walking stopped for a fight or pause. Keep the distance covered and restart the comparison."""
+        self._checkpoint = self.pos
+        self._picture = None
+        self._compared_at = 0.0
+
+    def look(self, frame, now):
+        """Returns True if the character is stuck; direction() then gives a new way to go."""
+        if self._picture is not None and now - self._compared_at < self.stuck_interval:
+            return False
+        picture = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 180))
+        previous, self._picture, self._compared_at = self._picture, picture, now
+        stuck = previous is not None and float(np.mean(cv2.absdiff(previous, picture))) < self.stuck_threshold
+        if stuck:
+            self.pos = self._checkpoint
+            if self.heading is not None:
+                self.blocked.add((self._cell(self.pos), self.heading))
+            self.heading = None
+        self._checkpoint = self.pos
+        return stuck
 
     def _cell(self, pos):
         return tuple(round(v / self.cell_seconds) for v in pos)
@@ -289,19 +298,9 @@ class Explorer:
             self._choose()
         return self.HEADINGS[self.heading]
 
-    def moved(self, seconds):
+    def walked(self, seconds):
         dx, dy = self.HEADINGS[self.heading]
         self.pos = (self.pos[0] + dx * seconds, self.pos[1] + dy * seconds)
         self.remaining -= seconds
         cell = self._cell(self.pos)
         self.visits[cell] = self.visits.get(cell, 0) + 1
-
-    def progress(self):
-        self.checkpoint = self.pos
-
-    def hit_wall(self):
-        """The last stretch didn't move us: undo it and avoid that direction from here."""
-        self.pos = self.checkpoint
-        if self.heading is not None:
-            self.blocked.add((self._cell(self.pos), self.heading))
-        self.heading = None

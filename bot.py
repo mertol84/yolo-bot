@@ -51,8 +51,8 @@ class ARPGBot:
             config.SCREEN_CENTER,
             {"LOOT": config.LOOT_TIMEOUT, "COMBAT": config.ENEMY_TIMEOUT, "BOSS": config.BOSS_TIMEOUT},
             boss_classes, config.TARGET_RADIUS, config.TARGET_IGNORE_DURATION, config.ESCAPE_DURATION)
-        self.stuck = logic.StuckDetector(config.STUCK_CHECK_INTERVAL, config.STUCK_DIFF_THRESHOLD)
-        self.explorer = logic.Explorer(config.EXPLORE_HEADING_SECONDS)
+        self.explorer = logic.Explorer(config.EXPLORE_HEADING_SECONDS, config.STUCK_CHECK_INTERVAL,
+                                       config.STUCK_DIFF_THRESHOLD)
         self.skill_keys, dropped = logic.split_skill_keys(config.KEYS_SKILLS, config.MOVE_MODE, config.KEYS_WASD)
 
         self.window = GameWindow(config.GAME_WINDOW_TITLE)
@@ -104,7 +104,7 @@ class ARPGBot:
         """Forget timers after an interruption so old readings aren't compared with new ones."""
         self.health.reset()
         self.engagement.reset()
-        self.stuck.reset()
+        self.explorer.interrupted()
 
     # --- Perception -----------------------------------------------------------
     def detect(self, frame):
@@ -124,6 +124,7 @@ class ARPGBot:
         """Return (state, target)."""
         if logic.is_dark(frame, config.DARK_SCREEN_THRESHOLD):
             self.reset_tracking()
+            self.explorer.new_area()
             return "WAIT", None
 
         low = logic.is_low_health(frame, config.HP_PIXEL, config.HP_RED_THRESHOLD)
@@ -143,15 +144,10 @@ class ARPGBot:
             self.session.event("target_timeout", f"Gave up on '{choice.gave_up_on.label}' at "
                                f"{choice.gave_up_on.center} after {choice.after}s, moving on", frame, logging.WARNING)
         if choice.target:
-            self.stuck.reset()
+            self.explorer.interrupted()
             return choice.state, choice.target
 
-        stuck = self.stuck.check(frame, now)
-        if stuck:
-            return "UNSTUCK", None
-        if stuck is False:
-            self.explorer.progress()
-        return "EXPLORE", None
+        return ("UNSTUCK" if self.explorer.look(frame, now) else "EXPLORE"), None
 
     def act(self, state, target, frame, now):
         if state == "HEAL":
@@ -163,7 +159,6 @@ class ARPGBot:
             self.pick_up(target)
         elif state == "UNSTUCK":
             self.session.event("stuck", "UNSTUCK: screen not changing, dodging in a new direction", frame)
-            self.explorer.hit_wall()
             self.explore(dodge=True)
         elif state == "EXPLORE":
             self.explore()
@@ -198,7 +193,7 @@ class ARPGBot:
         dx, dy = self.explorer.direction()
         radius = config.MONITOR["height"] * config.EXPLORE_RADIUS
         if self.move_character(dx * radius, dy * radius, duration, dodge):
-            self.explorer.moved(duration)
+            self.explorer.walked(duration)
 
     def move_character(self, dx, dy, duration, dodge=False):
         """Move by an offset from the screen centre using the configured MOVE_MODE."""

@@ -71,7 +71,7 @@ def test_loot_is_clicked_after_a_kill(bot, pdi, frame):
 
 
 def test_still_screen_triggers_unstuck(bot, pdi, frame):
-    bot.stuck.interval = 0.3
+    bot.explorer.stuck_interval = 0.3
     states = []
     for _ in range(3):
         bot.step(frame)
@@ -188,3 +188,28 @@ def test_class_names_in_config_ignore_case(monkeypatch, request, frame):
     _, enemies, loot = bot.detect(frame)
     assert [d.label for d in enemies] == ["enemy", "boss"] and [d.label for d in loot] == ["loot"]
     assert bot.engagement.boss_classes == {"boss"}
+
+
+def explore_for(bot, frame, start, steps):
+    for i in range(steps):
+        state, target = bot.decide(frame, [], [], start + i * 0.1)
+        bot.act(state, target, frame, start + i * 0.1)
+
+
+def test_fight_does_not_undo_exploration(bot, frame):
+    explore_for(bot, frame, 100, 3)
+    position = bot.explorer.pos
+    assert position != (0.0, 0.0)
+    enemy = logic.Detection(990, 490, 1010, 510, 0.9, "enemy")
+    assert bot.decide(frame, [enemy], [], 101)[0] == "COMBAT"
+    assert bot.decide(frame, [], [], 102)[0] == "EXPLORE"
+    assert bot.decide(frame, [], [], 105)[0] == "UNSTUCK"
+    assert bot.explorer.pos == position
+
+
+def test_loading_screen_clears_the_map_but_pausing_does_not(bot, frame):
+    explore_for(bot, frame, 100, 3)
+    bot.reset_tracking()
+    assert bot.explorer.visits
+    bot.decide(np.zeros_like(frame), [], [], 101)
+    assert not bot.explorer.visits and bot.explorer.pos == (0.0, 0.0)

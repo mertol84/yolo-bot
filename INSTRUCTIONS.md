@@ -170,7 +170,7 @@ On every frame, `bot.py` evaluates priorities in this exact order. If the screen
 2. **`COMBAT`**: Triggered if any `ENEMY_CLASSES` are detected -> aims at the closest enemy, uses Skill 1 (`MOUSE 1`), Skill 2 (`MOUSE 2`) on cooldown, and cycles Skills 3–7 (`Q/W/E/R/T`). It gives up after 20 seconds on the same enemy if that enemy stays in one spot (180 for bosses).
 3. **`LOOT`**: Triggered if no enemies are present and `LOOT_CLASSES` are detected -> clicks `MOUSE 1` on the closest loot item. It gives up on an item after 4 seconds.
 4. **`UNSTUCK`**: Triggered in `EXPLORE` mode if the screen barely changes over `STUCK_CHECK_INTERVAL` seconds -> dodge rolls (`SPACE`) in a new direction and remembers that the old one was blocked.
-5. **`EXPLORE`**: Default fallback -> walks in one direction for about 4 seconds, then picks the least-visited direction, using `MOVE_MODE` (`MOUSE 3` force move by default).
+5. **`EXPLORE`**: Default fallback -> walks in one direction for about 4 seconds, then picks the least-visited direction, using `MOVE_MODE` (`MOUSE 3` force move by default). A black loading screen clears its memory of visited areas and walls.
 
 ---
 
