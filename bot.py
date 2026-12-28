@@ -42,6 +42,7 @@ class ARPGBot:
         self.last_swap_time = 0.0
         self.last_flask = {}
         self.skill_index = 0
+        self.hp_covered = False
         self.debug_pos = None
         self.debug_shown = False
 
@@ -127,15 +128,34 @@ class ARPGBot:
         return results, enemies, loot
 
     # --- State machine --------------------------------------------------------
-    def decide(self, frame, enemies, loot, now):
-        """Return (state, target)."""
+    def hp_visible(self):
+        """False if another window covers the pixels that health is read from."""
+        y, x = config.HP_PIXEL
+        return self.input.patch_in_game(x, y)
+
+    def read_health(self, frame, visible):
+        """Return whether health is low, or None if it can't be read."""
+        if not visible:
+            if not self.hp_covered:
+                self.session.event("hp_covered", "Another window covers HP_PIXEL: no healing until it is visible "
+                                   "again.", frame, logging.WARNING)
+            self.hp_covered = True
+            return None
+        if self.hp_covered:
+            self.log.info("HP_PIXEL is visible again.")
+        self.hp_covered = False
+        return logic.is_low_health(frame, config.HP_PIXEL, config.HP_RED_THRESHOLD, config.HP_RED_MARGIN)
+
+    def decide(self, frame, enemies, loot, now, hp_was_visible=True):
+        """Return (state, target). hp_was_visible is hp_visible() from before the frame was grabbed."""
         if logic.is_dark(frame, config.DARK_SCREEN_THRESHOLD):
             self.reset_tracking()
             self.explorer.new_area()
             return "WAIT", None
 
         self.engagement.pan(*self.camera.shift(frame))
-        low = logic.is_low_health(frame, config.HP_PIXEL, config.HP_RED_THRESHOLD, config.HP_RED_MARGIN)
+        # Checked on both sides of the grab, in case something covered it for only part of that time.
+        low = self.read_health(frame, hp_was_visible and self.hp_visible())
         action = self.health.update(low, now)
         if action == "give_up":
             self.health.reset()
@@ -264,6 +284,8 @@ class ARPGBot:
 
     def idle_reason(self):
         """Return (event, message) if the bot must not look at the screen or send input now, else None."""
+        if self.input.stuck:
+            return "release_failed", f"Waiting, no new input is sent. Still trying to release: {self.input.stuck}"
         if self.pause_event.is_set():
             return "paused", None  # already logged by whatever paused it
         if not self.window.focused():
@@ -271,13 +293,13 @@ class ARPGBot:
         problem = logic.capture_problem(config.MONITOR, self.window.client_area())
         return ("capture_mismatch", f"Waiting, no input is sent. {problem}") if problem else None
 
-    def step(self, frame):
+    def step(self, frame, hp_was_visible=True):
         started = time.monotonic()
         self.frame = frame
         results, enemies, loot = self.detect(frame)
         enemies, loot = ([d for d in found if self.input.in_game(*d.center)] for found in (enemies, loot))
         now = time.monotonic()
-        self.state, target = self.decide(frame, enemies, loot, now)
+        self.state, target = self.decide(frame, enemies, loot, now, hp_was_visible)
         self.act(self.state, target, frame, now)
         self.draw_debug(results)
         self.session.frame_done(self.state, time.monotonic() - started)
@@ -286,6 +308,8 @@ class ARPGBot:
         previous = reported = None
         while not self.stop_event.is_set():
             self.pump_debug_window()
+            if self.input.stuck:
+                self.input.release_all()
             reason = self.idle_reason()
             if reason:
                 if not previous:
@@ -301,9 +325,16 @@ class ARPGBot:
                 self.stop_event.wait(0.1)
                 continue
             previous = reported = None
+            hp_was_visible = self.hp_visible()
             frame = np.array(sct.grab(config.MONITOR))[:, :, :3].copy()
             if not self.idle_reason():  # the window may have moved or lost focus during the grab
-                self.step(frame)
+                self.step(frame, hp_was_visible)
+
+    def release_inputs(self):
+        """The last chance to release everything, so it tries for about a second."""
+        if not self.input.release_all(attempts=20):
+            self.session.event("release_failed", f"Could not release: {self.input.stuck}. Press and release it "
+                               "yourself.", level=logging.ERROR)
 
     def run(self):
         try:
@@ -321,9 +352,11 @@ class ARPGBot:
             self.log.exception("Details:")
             raise
         finally:
-            self.input.release_all()
-            keyboard.unhook_all()
-            cv2.destroyAllWindows()
+            for cleanup in (self.release_inputs, keyboard.unhook_all, cv2.destroyAllWindows):
+                try:
+                    cleanup()
+                except (Exception, KeyboardInterrupt):  # the other steps must still run
+                    self.log.exception("Cleanup failed:")
             self.session.close(self.stop_reason)
 
 

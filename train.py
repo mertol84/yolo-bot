@@ -21,18 +21,36 @@ def pick_device(requested):
     return "cpu"
 
 
+def reserve(path):
+    """Create an empty file at path, or at path with a number added if that is taken. Returns its path."""
+    candidate, number = path, 1
+    while True:
+        try:
+            candidate.touch(exist_ok=False)
+            return candidate
+        except FileExistsError:
+            number += 1
+            candidate = path.with_name(f"{path.stem}_{number}{path.suffix}")
+
+
 def install_weights(best, target):
     """Put the new model in place, keeping any previous one as a dated backup.
 
     Copies go to a temporary name first, so an interruption never leaves target missing or incomplete.
+    Files never collide, but if two installs overlap, the model that is active only between them isn't backed up.
     """
     target.parent.mkdir(exist_ok=True)
-    staged = target.with_name(f"{target.stem}.partial{target.suffix}")  # YOLO needs the real suffix
+    staged = reserve(target.with_name(f"{target.stem}.partial{target.suffix}"))  # YOLO needs the real suffix
     try:
         if target.exists():
-            backup = target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}")
             shutil.copy2(target, staged)
-            os.replace(staged, backup)
+            backup = reserve(target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}"))
+            try:
+                os.replace(staged, backup)
+            except BaseException:
+                if staged.exists():  # not moved, so backup is still the empty placeholder
+                    backup.unlink(missing_ok=True)
+                raise
             print(f"[INFO] Previous model kept as {backup}")
         shutil.copy2(best, staged)
         try:

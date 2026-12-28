@@ -57,7 +57,8 @@ def main():
             previous = problem
             if active and not problem and time.monotonic() >= next_shot:
                 frame = np.array(sct.grab(config.MONITOR))[:, :, :3]
-                if not window.focused() or mismatch():  # changed during the grab
+                # Any of these may have changed during the grab.
+                if stop.is_set() or paused.is_set() or not window.focused() or mismatch():
                     continue
                 if save_image(out / f"{datetime.now():%Y%m%d_%H%M%S_%f}.png", frame):
                     saved += 1

@@ -167,7 +167,7 @@ Choose one with `--model`, for example `python train.py --model yolo11s.pt`:
 
 ### How the State Machine Behaves
 On every frame, `bot.py` evaluates priorities in this exact order. If the screen is nearly black (`DARK_SCREEN_THRESHOLD`), it does nothing (`WAIT`):
-1. **`HEAL`**: Triggered if `HP_PIXEL` red value drops below `HP_RED_THRESHOLD`, or is less than `HP_RED_MARGIN` above green and blue -> presses Flask `1`. After 3 presses without recovery it backs off for 10 seconds and carries on. If health still reads low after 45 seconds, the bot pauses until you press `F8`.
+1. **`HEAL`**: Triggered if `HP_PIXEL` red value drops below `HP_RED_THRESHOLD`, or is less than `HP_RED_MARGIN` above green and blue -> presses Flask `1`. After 3 presses without recovery it backs off for 10 seconds and carries on. If health still reads low after 45 seconds, the bot pauses until you press `F8`. While another window covers `HP_PIXEL`, health is unknown: the bot doesn't heal, and that time doesn't count towards the 45 seconds.
 2. **`COMBAT`**: Triggered if any `ENEMY_CLASSES` are detected -> aims at the closest enemy, uses Skill 1 (`MOUSE 1`), Skill 2 (`MOUSE 2`) on cooldown, and cycles Skills 3–7 (`Q/W/E/R/T`). It gives up after 20 seconds on the same enemy if that enemy stays in one spot (180 for bosses).
 3. **`LOOT`**: Triggered if no enemies are present and `LOOT_CLASSES` are detected -> clicks `MOUSE 1` on the closest loot item. It gives up on an item after 4 seconds.
 4. **`UNSTUCK`**: Triggered in `EXPLORE` mode if the screen barely changes over `STUCK_CHECK_INTERVAL` seconds -> dodge rolls (`SPACE`) in a new direction and remembers that the old one was blocked.
@@ -199,6 +199,8 @@ On every frame, `bot.py` evaluates priorities in this exact order. If the screen
 | Bot does nothing | Game window not focused, or the screen counts as a loading screen | Click into the game. In very dark areas, lower `DARK_SCREEN_THRESHOLD`. |
 | Bot pauses itself | Character died, or `HP_PIXEL` is wrong | Check the `low_hp_pause` screenshot in `logs/`, then press `F8`. |
 | Bot or `capture.py` waits and says `MONITOR covers more than the game` | `MONITOR` is larger than the game window, or the window was moved | Set `MONITOR` to the values in the message, or move the window back. |
+| Bot doesn't heal and the log says `Another window covers HP_PIXEL` | An overlay or window is on top of the health bar | Move or close it. Healing resumes by itself. |
+| Bot waits and says `Still trying to release` | Windows refused to release a key or mouse button | It retries by itself. If it lasts, press and release that key or button yourself, then restart the bot. |
 | Bot ignores objects or doesn't move in part of the screen | Another window covers that part of the game | Move other windows away. |
 | `no kernel image is available` | The PyTorch build doesn't support your graphics card | Run `install_gpu.bat` again; it tests the card and picks a matching build. |
 | Training uses the CPU despite an NVIDIA GPU | CPU-only PyTorch is installed | Run `install_gpu.bat`. |

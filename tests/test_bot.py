@@ -373,3 +373,121 @@ def test_other_systems_get_a_clear_message(script):
     path = Path(__file__).resolve().parents[1] / script
     result = subprocess.run([sys.executable, "-S", str(path)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 1 and "only runs on Windows" in result.stderr and "Traceback" not in result.stderr
+
+
+def fail_releases(monkeypatch, pdi, name, failures, error=None):
+    """Make the backend's next `failures` calls to name raise error, or return False if there is none."""
+    original, calls = getattr(pdi, name), []
+
+    def release(*args, **kwargs):
+        calls.append(args or tuple(kwargs.values()))
+        if len(calls) <= failures:
+            if error:
+                raise error
+            return False
+        return original(*args, **kwargs)
+    monkeypatch.setattr(pdi, name, release)
+    return calls
+
+
+@pytest.mark.parametrize("error", [OSError("failed"), None])
+def test_failed_release_is_retried(bot, pdi, monkeypatch, error):
+    fail_releases(monkeypatch, pdi, "keyUp", 1, error)
+    assert bot.input.hold(["w", "d"], 0.01)
+    assert pdi.nothing_held() and not bot.input.held_keys
+
+
+def test_key_and_button_held_together_are_both_retried(bot, pdi, monkeypatch):
+    fail_releases(monkeypatch, pdi, "keyUp", 1)
+    fail_releases(monkeypatch, pdi, "mouseUp", 1, OSError("failed"))
+    assert bot.input.click_at(500, 500, "left", with_key="altleft")
+    assert pdi.keys() == ["altleft"] and pdi.nothing_held()
+
+
+def test_unreleased_key_is_remembered_and_blocks_input(bot, pdi, monkeypatch):
+    with monkeypatch.context() as patch:
+        original = pdi.keyUp
+        patch.setattr(pdi, "keyUp", lambda key: False if key == "d" else original(key))
+        assert not bot.input.hold(["d", "w"], 0.01)
+        assert bot.input.held_keys == {"d"} and "'d'" in bot.input.stuck
+        assert ("kup", "w") in pdi.calls  # the failure didn't stop the other release
+        assert bot.idle_reason()[0] == "release_failed"
+        assert not bot.input.press("q") and not bot.input.click_at(500, 500, "left")
+    assert bot.input.release_all() and pdi.nothing_held()
+    assert bot.idle_reason() is None and bot.input.press("q")
+
+
+def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+    fail_releases(monkeypatch, pdi, "keyUp", 12)
+    threading.Timer(1.5, runnable.stop).start()
+    runnable.run()
+    result = summary(runnable)
+    assert result["events"]["release_failed"] == 1 and result["frames"] > 1
+    assert pdi.nothing_held()
+
+
+@pytest.mark.parametrize("error", [OSError("failed"), None])
+def test_shutdown_finishes_when_a_release_never_works(runnable, pdi, monkeypatch, error):
+    import bot as module
+    cleaned = []
+
+    def unhook():
+        cleaned.append("hooks")
+        raise RuntimeError("unhook failed")
+    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+    monkeypatch.setattr(runnable.input, "RELEASE_RETRY_DELAY", 0)
+    monkeypatch.setattr(module.keyboard, "unhook_all", unhook)
+    monkeypatch.setattr(module.cv2, "destroyAllWindows", lambda: cleaned.append("windows"))
+    fail_releases(monkeypatch, pdi, "keyUp", 10 ** 9, error)
+    threading.Timer(0.3, runnable.stop).start()
+    runnable.run()
+    assert cleaned == ["hooks", "windows"]
+    assert summary(runnable)["stop_reason"] == "kill switch"
+    assert "Could not release: key" in (runnable.session.dir / "bot.log").read_text()
+
+
+def test_covered_health_bar_is_not_read(bot, pdi, frame, monkeypatch):
+    monkeypatch.setitem(config.MONITOR, "left", 300)
+    monkeypatch.setitem(config.MONITOR, "top", 50)
+    y, x = config.HP_PIXEL
+    covered = [True]
+    # Only one corner of the 3x3 patch, at its real place on the screen.
+    monkeypatch.setattr(bot.window, "contains",
+                        lambda sx, sy: not (covered[0] and (sx, sy) == (300 + x + 1, 50 + y + 1)))
+    grey = np.full_like(frame, 130)
+    for now in range(100, 100 + int(config.LOW_HP_PAUSE_AFTER * 2)):
+        assert bot.decide(grey, [], [], now)[0] != "HEAL"
+    assert not bot.pause_event.is_set() and bot.session.events["hp_covered"] == 1
+    covered[0] = False
+    assert bot.decide(frame, [], [], 300)[0] != "HEAL"
+    assert bot.decide(grey, [], [], 301)[0] == "HEAL"
+
+
+def test_health_bar_at_the_edge_uses_its_exact_place(bot, frame, monkeypatch):
+    monkeypatch.setattr(config, "HP_PIXEL", (0, 1919))
+    checked = []
+    monkeypatch.setattr(bot.window, "contains", lambda x, y: checked.append((x, y)) or True)
+    assert bot.hp_visible()
+    assert sorted(checked) == [(1918, 0), (1918, 1), (1919, 0), (1919, 1)]
+
+
+def test_overlay_that_closes_during_the_grab_sends_no_flask(runnable, pdi, monkeypatch):
+    import bot as module
+    covered = [True]
+    screen = FakeScreen(np.full((1080, 1920, 3), 130, np.uint8))
+    original = screen.grab
+
+    def grab(region):
+        image = original(region)
+        covered[0] = False
+        runnable.stop_event.set()  # one frame is enough
+        return image
+    decisions = []
+    decide = runnable.decide
+    monkeypatch.setattr(runnable, "decide", lambda *args: decisions.append(decide(*args)) or decisions[-1])
+    screen.grab = grab
+    monkeypatch.setattr(module.mss, "mss", lambda: screen)
+    monkeypatch.setattr(runnable.window, "contains", lambda x, y: not covered[0])
+    runnable.run()
+    assert len(decisions) == 1 and decisions[0][0] != "HEAL"

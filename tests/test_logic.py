@@ -282,3 +282,12 @@ def test_capture_region_must_be_inside_the_game():
     assert logic.capture_problem(REGION, (0, 0, 2560, 1440)) is None
     for area in ((301, 100, 1581, 820), (300, 100, 1580, 819), (0, 0, 0, 0)):
         assert "MONITOR covers" in logic.capture_problem(REGION, area)
+
+
+def test_unknown_health_does_not_count_towards_giving_up():
+    h = logic.HealthMonitor(cooldown=1, max_attempts=3, retry_delay=10, give_up_after=30)
+    for t in range(0, 21):
+        h.update(True, t)
+    assert {h.update(None, t) for t in range(20, 100)} == {None}
+    results = {t: h.update(True, t) for t in range(100, 111)}
+    assert [t for t, r in results.items() if r == "give_up"] == [110]  # 20 s before + 10 s after

@@ -1,5 +1,6 @@
 import sys
 import types
+from datetime import datetime
 
 import pytest
 
@@ -64,3 +65,36 @@ def test_interrupted_copy_leaves_the_old_model(train, paths, monkeypatch, fail_o
     with pytest.raises(KeyboardInterrupt):
         train.install_weights(*paths)
     assert paths[1].read_text() == "old" and set(contents(paths[1])) == {"old"}
+
+
+def test_installs_in_the_same_second_keep_every_backup(train, paths, monkeypatch):
+    moment = datetime(2026, 1, 2, 3, 4, 5)
+    monkeypatch.setattr(train, "datetime", types.SimpleNamespace(now=lambda: moment))
+    monkeypatch.setattr(train, "YOLO", lambda path: None)
+    for version in ("v2", "v3", "v4"):
+        paths[0].write_text(version)
+        train.install_weights(*paths)
+    assert paths[1].read_text() == "v4" and contents(paths[1]) == ["old", "v2", "v3", "v4"]
+
+
+def test_overlapping_installs_do_not_share_a_staging_file(train, paths, monkeypatch):
+    other, staged = paths[0].with_name("other.pt"), []
+    other.write_text("other")
+
+    def load(path):
+        staged.append(path)
+        if len(staged) == 1:
+            train.install_weights(other, paths[1])  # a second install runs in the middle of the first
+    monkeypatch.setattr(train, "YOLO", load)
+    train.install_weights(*paths)
+    assert len(set(staged)) == 2 and all(path.endswith(".pt") for path in staged)
+    assert paths[1].read_text() == "new" and not list(paths[1].parent.glob("*partial*"))
+
+
+def test_failed_backup_leaves_no_empty_file(train, paths, monkeypatch):
+    def replace(source, destination):
+        raise PermissionError
+    monkeypatch.setattr(train.os, "replace", replace)
+    with pytest.raises(PermissionError):
+        train.install_weights(*paths)
+    assert contents(paths[1]) == ["old"]

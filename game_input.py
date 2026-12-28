@@ -150,6 +150,7 @@ class GameInput:
 
     CLICK_HOLD = 0.03
     MAX_DRIFT = 10  # pixels the pointer may be from where move_to() put it
+    RELEASE_RETRY_DELAY = 0.05
 
     def __init__(self, backend, window, stop_event, pause_event, region):
         self.backend = backend
@@ -160,9 +161,10 @@ class GameInput:
         self.aim = None  # screen point of the last move_to()
         self.held_keys = set()
         self.held_buttons = set()
+        self.stuck = ""  # what the last release_all() could not release, and why
 
     def ready(self):
-        return (not self.stop_event.is_set() and not self.pause_event.is_set() and self.window.focused()
+        return (not self.stuck and not self.stop_event.is_set() and not self.pause_event.is_set() and self.window.focused()
                 and capture_problem(self.region, self.window.client_area()) is None)
 
     def wait(self, seconds):
@@ -178,6 +180,17 @@ class GameInput:
     def in_game(self, x, y):
         """True if this point of the capture region is really the game, not another window."""
         return self.window.contains(*to_screen(x, y, self.region))
+
+    def patch_in_game(self, x, y):
+        """True if the 3x3 pixels around this point of the capture region are all the game's own.
+
+        Unlike in_game(), the point is not moved away from the region's edges: these are pixels to
+        read, not to click.
+        """
+        width, height = self.region["width"], self.region["height"]
+        return all(self.window.contains(self.region["left"] + px, self.region["top"] + py)
+                   for px in range(max(x - 1, 0), min(x + 2, width))
+                   for py in range(max(y - 1, 0), min(y + 2, height)))
 
     def move_to(self, x, y):
         if not self.ready() or not self.in_game(x, y):
@@ -234,20 +247,46 @@ class GameInput:
             self.release_all()
 
     def hold(self, keys, seconds):
-        """Returns whether the keys were held for the full time."""
+        """Returns whether the keys were held for the full time and then released."""
         try:
-            return all(self._key_down(key) for key in keys) and self.wait(seconds)
+            held = all(self._key_down(key) for key in keys) and self.wait(seconds)
         finally:
             self.release_all()
+        return held and not self.stuck
 
-    def release_all(self):
-        """Always allowed, even when stopped: never leave anything held down."""
+    def release_all(self, attempts=3):
+        """Always allowed, even when stopped: never leave anything held down.
+
+        Returns whether everything was released. Whatever wasn't is described in self.stuck and stays
+        in the held sets, so a later call tries again. Until one succeeds, ready() blocks new input.
+        """
         # The corner fail-safe must not be able to block a release.
         failsafe, self.backend.FAILSAFE = self.backend.FAILSAFE, False
         try:
-            while self.held_keys:
-                self.backend.keyUp(self.held_keys.pop())
-            while self.held_buttons:
-                self.backend.mouseUp(button=self.held_buttons.pop())
+            for attempt in range(attempts):
+                if attempt:
+                    time.sleep(self.RELEASE_RETRY_DELAY)
+                failures = self._release_once()
+                self.stuck = ", ".join(failures)
+                if not failures:
+                    break
         finally:
             self.backend.FAILSAFE = failsafe
+        return not self.stuck
+
+    def _release_once(self):
+        """Try each held input once, whatever happens to the others. Returns descriptions of the failures."""
+        failures = []
+        for held, kind, release in ((self.held_keys, "key", self.backend.keyUp),
+                                    (self.held_buttons, "mouse button", lambda b: self.backend.mouseUp(button=b))):
+            for name in sorted(held):
+                try:
+                    # keyUp returns False if Windows refused it. mouseUp always returns None.
+                    problem = "refused by Windows" if release(name) is False else None
+                except Exception as error:
+                    problem = repr(error)
+                if problem:
+                    failures.append(f"{kind} '{name}' ({problem})")
+                else:
+                    held.discard(name)
+        return failures

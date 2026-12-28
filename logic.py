@@ -125,10 +125,22 @@ class HealthMonitor:
 
     def reset(self):
         self.low_since = None
+        self.unknown_since = None
         self.attempts = 0
 
     def update(self, low, now):
-        """Return 'heal', 'give_up' or None (carry on with other states)."""
+        """Return 'heal', 'give_up' or None (carry on with other states).
+
+        low is None while health can't be read; that time doesn't count towards giving up.
+        """
+        if low is None:
+            if self.unknown_since is None:
+                self.unknown_since = now
+            return None
+        if self.unknown_since is not None:
+            if self.low_since is not None:
+                self.low_since += now - self.unknown_since
+            self.unknown_since = None
         if not low:
             self.reset()
             return None
