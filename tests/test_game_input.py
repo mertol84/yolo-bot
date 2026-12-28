@@ -189,3 +189,12 @@ def test_key_state_uses_the_codes_that_were_sent(user32, monkeypatch):
     assert window.key_is_up("odd") is True  # the library has no code to send, so it never went down
     user32.front = None  # a UAC prompt or the lock screen
     assert window.key_is_up("w") is None
+
+
+def test_mouse_button_state(user32):
+    window = game_input.GameWindow()
+    user32.down = {2}
+    assert window.button_is_up("left") and window.button_is_up("middle")
+    assert window.button_is_up("right") is False
+    user32.front = None
+    assert window.button_is_up("left") is None

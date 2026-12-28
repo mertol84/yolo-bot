@@ -1,4 +1,5 @@
 import sys
+import threading
 import types
 from datetime import datetime
 
@@ -98,3 +99,58 @@ def test_failed_backup_leaves_no_empty_file(train, paths, monkeypatch):
     with pytest.raises(PermissionError):
         train.install_weights(*paths)
     assert contents(paths[1]) == ["old"]
+
+
+@pytest.mark.parametrize("step", range(1, 5))
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_second_install_at_any_moment_does_no_harm(train, paths, monkeypatch, step, when):
+    """An install copies twice and moves twice. Run a whole second install around each of those."""
+    other, steps = paths[0].with_name("other.pt"), []
+    other.write_text("other")
+    monkeypatch.setattr(train, "YOLO", lambda path: None)
+
+    def interrupted(original):
+        def call(source, destination):
+            steps.append(1)
+            now = len(steps) == step
+            if now and when == "before":
+                train.install_weights(other, paths[1])
+            original(source, destination)
+            if now and when == "after":
+                train.install_weights(other, paths[1])
+        return call
+    monkeypatch.setattr(train.shutil, "copy2", interrupted(train.shutil.copy2))
+    monkeypatch.setattr(train.os, "replace", interrupted(train.os.replace))
+    train.install_weights(*paths)
+    assert len(steps) == 8
+    assert paths[1].read_text() == ("other" if (step, when) == (4, "after") else "new")
+    assert "old" in contents(paths[1]) and set(contents(paths[1])) <= {"old", "new", "other"}
+    assert not list(paths[1].parent.glob("*partial*"))
+
+
+def test_install_leaves_the_files_of_an_unfinished_one_alone(train, paths, monkeypatch):
+    """A second install starts right after the first publishes its backup, and is still loading when the first ends."""
+    other, loading, first_done = paths[0].with_name("other.pt"), threading.Event(), threading.Event()
+    other.write_text("other")
+    second = threading.Thread(target=train.install_weights, args=(other, paths[1]), daemon=True)
+    original, loaded = train.os.replace, []
+
+    def replace(source, destination):
+        original(source, destination)
+        if not second.ident:
+            second.start()
+            assert loading.wait(5)
+
+    def load(path):
+        if threading.current_thread() is second:
+            loading.set()
+            assert first_done.wait(5)
+            with open(path) as file:
+                loaded.append(file.read())
+    monkeypatch.setattr(train.os, "replace", replace)
+    monkeypatch.setattr(train, "YOLO", load)
+    train.install_weights(*paths)
+    assert paths[1].read_text() == "new"
+    first_done.set()
+    second.join(5)
+    assert loaded == ["other"] and contents(paths[1]) == ["new", "old", "other"]

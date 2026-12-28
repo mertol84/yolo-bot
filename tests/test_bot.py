@@ -413,9 +413,10 @@ def test_failed_release_is_retried(bot, pdi, monkeypatch, silent):
     assert pdi.nothing_held() and not bot.input.held_keys
 
 
-def test_key_and_button_held_together_are_both_retried(bot, pdi, monkeypatch):
-    fail_releases(monkeypatch, keyboard, "release", 1)
-    fail_releases(monkeypatch, pdi, "mouseUp", 1)
+@pytest.mark.parametrize("silent", [False, True])
+def test_key_and_button_held_together_are_both_retried(bot, pdi, monkeypatch, silent):
+    fail_releases(monkeypatch, keyboard, "release", 1, silent)
+    fail_releases(monkeypatch, pdi, "mouseUp", 1, silent)
     assert bot.input.click_at(500, 500, "left", with_key="left alt")
     assert pdi.keys() == ["left alt"] and pdi.nothing_held()
 
@@ -445,6 +446,29 @@ def test_release_that_windows_ignores_blocks_input(bot, pdi, monkeypatch):
         assert bot.input.held_keys == {"w"} and "still down" in bot.input.stuck
         assert not bot.input.press("q")
     assert bot.input.release_all() and bot.input.press("q")
+
+
+def test_mouse_release_that_windows_ignores_blocks_input(bot, pdi, monkeypatch):
+    with monkeypatch.context() as patch:
+        fail_releases(patch, pdi, "mouseUp", 10 ** 9, silent=True)
+        bot.input.click_at(100, 100, "left")
+        assert bot.input.held_buttons == {"left"} and "'left' (still down)" in bot.input.stuck
+        sent = list(pdi.calls)
+        assert not bot.input.move_to(500, 500) and not bot.input.press("q")  # moving would drag
+        assert pdi.calls == sent and bot.idle_reason()[0] == "release_failed"
+    assert bot.input.release_all() and pdi.nothing_held()
+    assert bot.input.click_at(100, 100, "left") and not bot.input.held_buttons
+
+
+def test_shutdown_finishes_when_a_mouse_release_never_works(runnable, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "force_move")
+    monkeypatch.setattr(runnable.input, "RELEASE_RETRY_DELAY", 0)
+    fail_releases(monkeypatch, pdi, "mouseUp", 10 ** 9, silent=True)
+    threading.Timer(0.3, runnable.stop).start()
+    runnable.run()
+    assert summary(runnable)["stop_reason"] == "kill switch"
+    assert len([c for c in pdi.calls if c[0] == "mdown"]) == 1
+    assert "Could not release: mouse button 'middle'" in (runnable.session.dir / "bot.log").read_text()
 
 
 def test_release_that_cannot_be_checked_is_kept(bot, pdi, monkeypatch):

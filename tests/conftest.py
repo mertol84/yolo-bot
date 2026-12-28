@@ -76,6 +76,9 @@ class FakeWindow:
     def key_is_up(self, key):
         return backend.calls.count(("kdown", key)) <= backend.calls.count(("kup", key))
 
+    def button_is_up(self, button):
+        return backend.calls.count(("mdown", button)) <= backend.calls.count(("mup", button))
+
     def client_area(self):
         return self.area
 

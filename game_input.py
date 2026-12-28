@@ -17,6 +17,10 @@ SHELL_CLASSES = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"
                  "XamlExplorerHostIslandWindow", "ForegroundStaging", "TaskSwitcherWnd"}
 
 
+# Windows virtual key codes of the mouse buttons, by pydirectinput's names for them.
+BUTTON_CODES = {"left": 1, "primary": 1, "right": 2, "secondary": 2, "middle": 4}
+
+
 def is_key(name):
     """True if the keyboard library can press this key. It would take a number for a scan code: 1 is ESC."""
     return isinstance(name, str) and bool(keyboard.key_to_scan_codes(name, False))
@@ -153,14 +157,22 @@ class GameWindow:
         point = wintypes.POINT()
         return (point.x, point.y) if self.user32.GetCursorPos(ctypes.byref(point)) else None
 
-    def key_is_up(self, key):
-        """Whether Windows says this key is up, or None if it can't be asked.
+    def _codes_up(self, codes):
+        """Whether Windows says these virtual key codes are all up, or None if it can't be asked.
 
-        On another desktop, such as a UAC prompt or the lock screen, every key would read as up.
+        On another desktop, such as a UAC prompt or the lock screen, everything would read as up.
         """
         if not self.user32.GetForegroundWindow():
             return None
-        return all(self.user32.GetAsyncKeyState(vk) >= 0 for vk in sent_key_codes(key))
+        return all(self.user32.GetAsyncKeyState(vk) >= 0 for vk in codes)
+
+    def key_is_up(self, key):
+        """See _codes_up()."""
+        return self._codes_up(sent_key_codes(key))
+
+    def button_is_up(self, button):
+        """See _codes_up()."""
+        return self._codes_up([BUTTON_CODES[button]])
 
     def exists(self):
         return self.hwnd is not None and bool(self.user32.IsWindow(ctypes.c_void_p(self.hwnd)))
@@ -304,23 +316,25 @@ class GameInput:
             self.backend.FAILSAFE = failsafe
         return not self.stuck
 
-    def _release_key(self, key):
-        """keyboard.release() doesn't notice if Windows refuses, so check that the key really came up."""
-        keyboard.release(key)
-        up = self.window.key_is_up(key)
-        if not up:
-            raise OSError("still down" if up is False else "can't check whether it is up")
-
     def _release_once(self):
-        """Try each held input once, whatever happens to the others. Returns descriptions of the failures."""
+        """Try each held input once, whatever happens to the others. Returns descriptions of the failures.
+
+        Neither library notices if Windows refuses a release, so check that each one really came up.
+        """
         failures = []
-        for held, kind, release in ((self.held_keys, "key", self._release_key),
-                                    (self.held_buttons, "mouse button", lambda b: self.backend.mouseUp(button=b))):
+        for held, kind, release, is_up in (
+                (self.held_keys, "key", keyboard.release, self.window.key_is_up),
+                (self.held_buttons, "mouse button", lambda b: self.backend.mouseUp(button=b),
+                 self.window.button_is_up)):
             for name in sorted(held):
                 try:
                     release(name)
+                    up = is_up(name)
+                    problem = None if up else "still down" if up is False else "can't check whether it is up"
                 except Exception as error:
-                    failures.append(f"{kind} '{name}' ({error!r})")
+                    problem = repr(error)
+                if problem:
+                    failures.append(f"{kind} '{name}' ({problem})")
                 else:
                     held.discard(name)
         return failures

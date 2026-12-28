@@ -1,6 +1,7 @@
 import argparse
 import os
 import shutil
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -33,30 +34,44 @@ def reserve(path):
             candidate = path.with_name(f"{path.stem}_{number}{path.suffix}")
 
 
+def temporary(target):
+    """A path beside target that nothing else will ever use, so another install can't take or delete the file."""
+    return target.with_name(f"{target.stem}.{uuid.uuid4().hex}.partial{target.suffix}")  # YOLO needs the real suffix
+
+
+def back_up(target):
+    """Copy target to a dated name beside it and return that path."""
+    copy = temporary(target)
+    try:
+        shutil.copy2(target, copy)
+        backup = reserve(target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}"))
+        try:
+            os.replace(copy, backup)
+        except BaseException:
+            if copy.exists():  # not moved, so backup is still the empty placeholder
+                backup.unlink(missing_ok=True)
+            raise
+    finally:
+        copy.unlink(missing_ok=True)
+    return backup
+
+
 def install_weights(best, target):
     """Put the new model in place, keeping any previous one as a dated backup.
 
     Copies go to a temporary name first, so an interruption never leaves target missing or incomplete.
-    Files never collide, but if two installs overlap, the model that is active only between them isn't backed up.
+    Files never collide, but if two installs overlap, a model that is active only between them may not be backed up.
     """
     target.parent.mkdir(exist_ok=True)
-    staged = reserve(target.with_name(f"{target.stem}.partial{target.suffix}"))  # YOLO needs the real suffix
+    staged = temporary(target)
     try:
-        if target.exists():
-            shutil.copy2(target, staged)
-            backup = reserve(target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}"))
-            try:
-                os.replace(staged, backup)
-            except BaseException:
-                if staged.exists():  # not moved, so backup is still the empty placeholder
-                    backup.unlink(missing_ok=True)
-                raise
-            print(f"[INFO] Previous model kept as {backup}")
         shutil.copy2(best, staged)
         try:
             YOLO(str(staged))
         except Exception as error:
             raise SystemExit(f"The copy of {best} can't be loaded ({error!r}), so {target} was not changed.") from error
+        if target.exists():
+            print(f"[INFO] Previous model kept as {back_up(target)}")
         os.replace(staged, target)
     finally:
         staged.unlink(missing_ok=True)
