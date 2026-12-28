@@ -430,12 +430,22 @@ def test_unreleased_key_is_remembered_and_blocks_input(bot, pdi, monkeypatch):
 
 
 def test_run_recovers_from_a_failed_release(runnable, pdi, monkeypatch):
-    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+    # Always one key, so that 12 failures last for 4 calls to release_all().
+    monkeypatch.setattr(runnable, "move_character", lambda *args: runnable.input.hold(["d"], 0.05))
     fail_releases(monkeypatch, keyboard, "release", 12)
-    threading.Timer(1.5, runnable.stop).start()
+    done = runnable.session.frame_done
+
+    def frame_done(*args):
+        done(*args)
+        if runnable.session.frames == 2:
+            runnable.stop()
+    monkeypatch.setattr(runnable.session, "frame_done", frame_done)
+    timeout = threading.Timer(20, runnable.stop, ["timed out"])
+    timeout.start()
     runnable.run()
+    timeout.cancel()
     result = summary(runnable)
-    assert result["events"]["release_failed"] == 1 and result["frames"] > 1
+    assert result["events"]["release_failed"] == 1 and result["frames"] == 2
     assert pdi.nothing_held()
 
 
