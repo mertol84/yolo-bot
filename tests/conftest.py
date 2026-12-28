@@ -1,0 +1,105 @@
+"""Fakes for the Windows-only modules, so the whole bot can be tested on any OS."""
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+class FailSafe(Exception):
+    pass
+
+
+class FakeBackend(types.ModuleType):
+    FailSafeException = FailSafe
+    FAILSAFE = True
+
+    def __init__(self):
+        super().__init__("pydirectinput")
+        self.calls = []
+
+    def moveTo(self, x, y):
+        self.calls.append(("move", x, y))
+
+    def mouseDown(self, button):
+        self.calls.append(("mdown", button))
+
+    def mouseUp(self, button):
+        self.calls.append(("mup", button))
+
+    def keyDown(self, key):
+        self.calls.append(("kdown", key))
+
+    def keyUp(self, key):
+        self.calls.append(("kup", key))
+
+    def keys(self):
+        return [c[1] for c in self.calls if c[0] == "kdown"]
+
+    def nothing_held(self):
+        def count(kind):
+            return sorted(c[1] for c in self.calls if c[0] == kind)
+        return count("kdown") == count("kup") and count("mdown") == count("mup")
+
+
+backend = FakeBackend()
+sys.modules["pydirectinput"] = backend
+sys.modules["keyboard"] = types.SimpleNamespace(add_hotkey=lambda *a: None, unhook_all=lambda: None)
+sys.modules["ultralytics"] = types.SimpleNamespace(YOLO=None)
+
+
+class FakeWindow:
+    def __init__(self, title=""):
+        self.has_focus = True
+        self.alive = True
+
+    def try_lock(self):
+        return "Game"
+
+    def exists(self):
+        return self.alive
+
+    def focused(self):
+        return self.has_focus
+
+
+class FakeModel:
+    names = {0: "Enemy", 1: "loot", 2: "boss", 3: "skeleton"}
+
+    def __init__(self, path=None):
+        self.found = []  # (class id, centre x, centre y)
+
+    def __call__(self, frame, **kwargs):
+        boxes = [types.SimpleNamespace(cls=[c], conf=[0.9], xyxy=np.array([[x - 10, y - 10, x + 10, y + 10]]))
+                 for c, x, y in self.found]
+        return [types.SimpleNamespace(boxes=boxes, plot=lambda: frame.copy())]
+
+
+@pytest.fixture
+def pdi():
+    backend.calls.clear()
+    return backend
+
+
+@pytest.fixture
+def bot(pdi, monkeypatch, tmp_path):
+    import bot as module
+    monkeypatch.setattr(module, "GameWindow", FakeWindow)
+    monkeypatch.setattr(module, "YOLO", FakeModel)
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    instance = module.ARPGBot()
+    yield instance
+    instance.session._close_handlers()
+
+
+@pytest.fixture
+def frame():
+    """A bright scene with a full (red) health bar."""
+    import config
+    image = np.full((1080, 1920, 3), 90, np.uint8)
+    y, x = config.HP_PIXEL
+    image[y - 5:y + 5, x - 5:x + 5] = (0, 0, 220)
+    return image

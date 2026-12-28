@@ -1,0 +1,190 @@
+import json
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import config
+import logic
+
+
+def test_combat_clicks_enemy_with_window_offset(bot, pdi, frame, monkeypatch):
+    monkeypatch.setitem(config.MONITOR, "left", 300)
+    monkeypatch.setitem(config.MONITOR, "top", 50)
+    bot.model.found = [(0, 1000, 500), (1, 960, 540)]  # loot is closer, enemy still wins
+    bot.step(frame)
+    assert bot.state == "COMBAT"
+    assert pdi.calls[:2] == [("move", 1300, 550), ("mdown", "left")]
+    assert pdi.nothing_held()
+
+
+def test_no_input_without_focus_or_when_paused(bot, pdi, frame):
+    bot.model.found = [(0, 1000, 500)]
+    bot.window.has_focus = False
+    bot.step(frame)
+    bot.window.has_focus = True
+    bot.pause_event.set()
+    bot.step(frame)
+    assert pdi.calls == []
+
+
+def test_low_health_heals_then_keeps_fighting(bot, pdi, frame):
+    frame[:, :, 2] = 20
+    bot.model.found = [(0, 1000, 500)]
+    states = []
+    for _ in range(3):
+        bot.step(frame)
+        states.append(bot.state)
+    assert states == ["HEAL", "COMBAT", "COMBAT"]
+    assert pdi.keys().count(config.KEY_LIFE_FLASK) == 1
+
+
+def test_persistent_low_health_pauses(bot, frame):
+    frame[:, :, 2] = 20
+    for now in range(0, 50):
+        bot.decide(frame, [], [], now)
+    assert bot.pause_event.is_set()
+    assert list(bot.session.dir.glob("*low_hp_pause.png"))
+
+
+def test_loading_screen_sends_nothing(bot, pdi):
+    bot.step(np.zeros((1080, 1920, 3), np.uint8))
+    assert bot.state == "WAIT" and pdi.calls == []
+
+
+def test_unreachable_loot_is_abandoned(bot, frame):
+    loot = [logic.Detection(990, 490, 1010, 510, 0.9, "loot")]
+    states = [bot.decide(frame, [], loot, now / 2)[0] for now in range(10)]
+    assert states[0] == "LOOT" and states[-1] == "EXPLORE"
+    assert bot.session.events["target_timeout"] == 1
+    assert list(bot.session.dir.glob("*target_timeout.png"))
+
+
+def test_loot_is_clicked_after_a_kill(bot, pdi, frame):
+    box = (990, 490, 1010, 510, 0.9)
+    for now in range(10):
+        assert bot.decide(frame, [logic.Detection(*box, "enemy")], [], now)[0] == "COMBAT"
+    state, target = bot.decide(frame, [], [logic.Detection(*box, "loot")], 10)
+    bot.act(state, target, frame, 10)
+    assert pdi.calls[:2] == [("move", 1000, 500), ("mdown", "left")]
+
+
+def test_still_screen_triggers_unstuck(bot, pdi, frame):
+    bot.stuck.interval = 0.3
+    states = []
+    for _ in range(3):
+        bot.step(frame)
+        states.append(bot.state)
+    assert "UNSTUCK" in states and config.KEY_DODGE in pdi.keys()
+
+
+def test_kill_switch_interrupts_held_movement(bot, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+    threading.Timer(0.1, bot.stop).start()
+    started = time.monotonic()
+    bot.move_character(200, 200, duration=5)
+    assert time.monotonic() - started < 1
+    assert set(pdi.keys()) == {"d", "s"} and pdi.nothing_held()
+
+
+class FakeScreen:
+    monitors = [None, {"left": 0, "top": 0, "width": 1920, "height": 1080}]
+
+    def __init__(self, image):
+        self.image = image
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def grab(self, region):
+        return np.dstack([self.image, np.full(self.image.shape[:2], 255, np.uint8)])
+
+
+@pytest.fixture
+def runnable(bot, frame, monkeypatch):
+    import bot as module
+    monkeypatch.setattr(module.mss, "mss", lambda: FakeScreen(frame))
+    monkeypatch.setattr(module.cv2, "destroyAllWindows", lambda: None)
+    monkeypatch.setattr(bot, "wait_for_game", lambda: None)
+    return bot
+
+
+def summary(bot):
+    return json.loads((bot.session.dir / "summary.json").read_text())
+
+
+def test_full_run_writes_summary(runnable, pdi):
+    threading.Timer(1, runnable.stop).start()
+    runnable.run()
+    result = summary(runnable)
+    assert result["stop_reason"] == "kill switch" and result["frames"] > 0
+    assert "EXPLORE" in result["seconds_per_state"] and pdi.nothing_held()
+
+
+def test_crash_releases_keys_and_saves_screenshot(runnable, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+
+    def explode(seconds):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(runnable.input, "wait", explode)
+    with pytest.raises(RuntimeError):
+        runnable.run()
+    assert pdi.nothing_held() and pdi.keys()
+    assert "boom" in summary(runnable)["stop_reason"]
+    assert list(runnable.session.dir.glob("*crash.png"))
+
+
+def test_corner_failsafe_stops_cleanly(runnable, pdi, monkeypatch):
+    def corner(*args):
+        raise pdi.FailSafeException
+    monkeypatch.setattr(pdi, "moveTo", corner)
+    runnable.run()
+    assert "corner" in summary(runnable)["stop_reason"]
+
+
+def test_closed_game_stops(runnable):
+    runnable.window.has_focus = runnable.window.alive = False
+    runnable.run()
+    assert summary(runnable)["stop_reason"] == "game window closed"
+
+
+def test_crash_screenshot_saved_past_the_limit(bot, frame):
+    bot.session.shots = bot.session.max_screenshots
+    for name in ("stuck", "crash", "low_hp_pause"):
+        bot.session.event(name, name, frame)
+    saved = sorted(p.stem.split("_", 1)[1] for p in bot.session.dir.glob("*.png"))
+    assert saved == ["crash", "low_hp_pause"]
+
+
+def test_interrupted_wasd_walk_is_not_counted(bot, pdi, monkeypatch):
+    monkeypatch.setattr(config, "MOVE_MODE", "wasd")
+    threading.Timer(0.05, bot.pause_event.set).start()
+    bot.explore(duration=2)
+    assert pdi.keys() and bot.explorer.pos == (0.0, 0.0)
+    bot.pause_event.clear()
+    bot.explore(duration=0.05)
+    assert bot.explorer.pos != (0.0, 0.0)
+
+
+def test_heal_only_counted_when_key_was_sent(bot, pdi, frame):
+    bot.window.has_focus = False
+    bot.act("HEAL", None, frame, 0)
+    assert bot.session.events["heal"] == 0 and pdi.calls == []
+    bot.window.has_focus = True
+    bot.act("HEAL", None, frame, 0)
+    assert bot.session.events["heal"] == 1 and pdi.keys() == [config.KEY_LIFE_FLASK]
+
+
+def test_class_names_in_config_ignore_case(monkeypatch, request, frame):
+    monkeypatch.setattr(config, "ENEMY_CLASSES", {"Enemy", "BOSS"})
+    monkeypatch.setattr(config, "BOSS_CLASSES", {"BOSS"})
+    monkeypatch.setattr(config, "LOOT_CLASSES", {"Loot"})
+    bot = request.getfixturevalue("bot")
+    bot.model.found = [(0, 100, 100), (1, 300, 300), (2, 500, 500)]
+    _, enemies, loot = bot.detect(frame)
+    assert [d.label for d in enemies] == ["enemy", "boss"] and [d.label for d in loot] == ["loot"]
+    assert bot.engagement.boss_classes == {"boss"}

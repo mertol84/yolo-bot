@@ -1,0 +1,6 @@
+ultralytics>=8.4,<9
+mss>=10,<11
+opencv-python>=4.10,<6
+pydirectinput==1.0.4
+numpy>=2,<3
+keyboard==0.13.5

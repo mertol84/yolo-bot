@@ -1,0 +1,54 @@
+import argparse
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import torch
+from ultralytics import YOLO
+
+ROOT = Path(__file__).resolve().parent
+
+
+def pick_device(requested):
+    if requested:
+        return requested
+    if torch.cuda.is_available():
+        print(f"[INFO] Training on GPU: {torch.cuda.get_device_name(0)}")
+        return "0"
+    print("[WARN] No CUDA GPU available to PyTorch, so training on CPU, which is much slower.")
+    print("[WARN] If you have an NVIDIA GPU, run install_gpu.bat first.")
+    return "cpu"
+
+
+def install_weights(best, target):
+    """Copy the new model into place, keeping any previous one as a dated backup."""
+    target.parent.mkdir(exist_ok=True)
+    if target.exists():
+        backup = target.with_name(f"{target.stem}_{datetime.now():%Y%m%d_%H%M%S}{target.suffix}")
+        target.rename(backup)
+        print(f"[INFO] Previous model kept as {backup}")
+    shutil.copy2(best, target)
+    print(f"[INFO] Training complete. Installed {target}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train the detector on dataset/data.yaml")
+    parser.add_argument("--data", default=str(ROOT / "dataset" / "data.yaml"))
+    parser.add_argument("--model", default="yolo11n.pt", help="base model, e.g. yolo11s.pt for small objects")
+    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--batch", type=int, default=16, help="lower this if the GPU runs out of memory")
+    parser.add_argument("--device", default="", help="e.g. 0 or cpu (default: GPU if available)")
+    args = parser.parse_args()
+
+    if not Path(args.data).exists():
+        raise SystemExit(f"{args.data} not found. See Step 4 of INSTRUCTIONS.md to build a dataset.")
+
+    model = YOLO(args.model)
+    model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
+                device=pick_device(args.device))
+    install_weights(Path(model.trainer.best), ROOT / "weights" / "best.pt")
+
+
+if __name__ == "__main__":
+    main()

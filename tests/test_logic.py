@@ -1,0 +1,145 @@
+import random
+import types
+
+import numpy as np
+
+import config
+import logic
+
+REGION = {"top": 100, "left": 300, "width": 1280, "height": 720}
+
+
+def test_to_screen_adds_offset_and_stays_inside():
+    assert logic.to_screen(10, 20, REGION) == (310, 120)
+    assert logic.to_screen(-50, 9999, REGION) == (305, 814)
+
+
+def test_health_limits():
+    h = logic.HealthMonitor(cooldown=1, max_attempts=3, retry_delay=10, give_up_after=30)
+    results = {t: h.update(True, t) for t in range(0, 31)}
+    assert [t for t, r in results.items() if r == "heal"] == [0, 1, 2, 12, 13, 14, 24, 25, 26]
+    assert results[30] == "give_up"
+    assert h.update(False, 31) is None and h.update(True, 32) == "heal"
+
+
+def target(x, label="enemy", size=50):
+    return logic.Detection(x - size / 2, 500 - size / 2, x + size / 2, 500 + size / 2, 0.9, label)
+
+
+def engagement():
+    return logic.Engagement(center=(960, 540), timeouts={"LOOT": 4, "COMBAT": 20, "BOSS": 180},
+                            boss_classes={"boss"}, radius=60, ignore_duration=10, escape_duration=2)
+
+
+def play(e, start, seconds, scene, step=0.25):
+    """Feed scene(i) -> (enemies, loot) every step seconds. Returns [(time, choice)]."""
+    return [(start + i * step, e.choose(*scene(i), start + i * step)) for i in range(int(seconds / step))]
+
+
+def gave_up_at(played):
+    return [t for t, choice in played if choice.gave_up_on]
+
+
+def test_unreachable_target_is_abandoned_then_retried():
+    played = play(engagement(), 0, 16, lambda i: ([], [target(900, "loot")]))
+    assert gave_up_at(played)[0] == 4
+    assert all(c.target is None for t, c in played if 4 <= t < 14)
+    assert played[14 * 4][1].state == "LOOT"
+
+
+def test_loot_dropped_where_an_enemy_died_is_picked_up():
+    e = engagement()
+    assert not gave_up_at(play(e, 0, 10, lambda i: ([target(900)], [])))
+    assert e.choose([], [target(900, "loot")], 10).state == "LOOT"
+
+
+def test_loot_on_an_abandoned_enemys_spot_is_not_ignored():
+    e = engagement()
+    assert gave_up_at(play(e, 0, 20.5, lambda i: ([target(900)], []))) == [20]
+    assert e.choose([target(900)], [target(900, "loot")], 23).state == "LOOT"
+
+
+def test_mislabelled_boss_frame_does_not_end_the_fight():
+    def scene(i):
+        return [target(900, "enemy" if i % 40 == 39 else "boss")], []
+    assert gave_up_at(play(engagement(), 0, 200, scene)) == [180]
+
+
+def test_pack_fight_is_not_abandoned():
+    # Each enemy dies after 8 s and the next one, already visible beside it, steps into its place.
+    def scene(i):
+        since_kill = i % 32
+        front = target(895 + min(since_kill * 5, 35))
+        return [front, target(895)] if since_kill >= 8 else [front], []
+    assert not gave_up_at(play(engagement(), 0, 60, scene))
+
+
+def test_alternating_unreachable_targets_are_both_abandoned():
+    # Both are 100 px away; jitter flips which one is closest every frame.
+    def scene(i):
+        return [], [target(858 + i % 2 * 4, "loot"), target(1061, "loot")]
+    e = engagement()
+    played = play(e, 0, 14, scene)
+    assert len({c.target.center[0] > 960 for _, c in played[:4]}) == 2  # really alternates
+    assert len(gave_up_at(played)) == 2
+
+
+def test_moving_target_does_not_time_out():
+    assert not gave_up_at(play(engagement(), 0, 60, lambda i: ([target(300 + i * 5)], [])))
+
+
+def test_flickering_detection_still_times_out():
+    # Slower than 20 s, because time spent undetected doesn't count as engaged.
+    assert gave_up_at(play(engagement(), 0, 40, lambda i: ([target(900)] if i % 3 else [], [])))
+
+
+def test_reset_forgets_everything():
+    e = engagement()
+    play(e, 0, 4.25, lambda i: ([], [target(900, "loot")]))
+    assert e.choose([], [target(900, "loot")], 4.5).state is None
+    e.reset()
+    assert e.choose([], [target(900, "loot")], 4.75).state == "LOOT"
+
+
+def test_stuck_detector():
+    s = logic.StuckDetector(interval=2, threshold=2.5)
+    a, b = np.zeros((180, 320, 3), np.uint8), np.full((180, 320, 3), 50, np.uint8)
+    assert [s.check(a, 0), s.check(a, 1), s.check(a, 2), s.check(b, 4)] == [None, None, True, False]
+
+
+def test_explorer_covers_ground_and_avoids_walls():
+    e = logic.Explorer(4, rng=random.Random(1))
+    for _ in range(300):
+        e.direction()
+        e.moved(0.35)
+    assert len(e.visits) > 25  # random jitter around one point would stay in a few cells
+
+    e = logic.Explorer(4, rng=random.Random(1))
+    tried = set()
+    for _ in range(8):  # boxed in: every direction should get tried once
+        e.direction()
+        tried.add(e.heading)
+        e.hit_wall()
+    assert len(tried) == 8
+
+
+def test_wasd_drops_conflicting_skill():
+    assert logic.split_skill_keys(["q", "w"], "wasd", config.KEYS_WASD) == (["q"], ["w"])
+    assert logic.split_skill_keys(["q", "w"], "click", config.KEYS_WASD) == (["q", "w"], [])
+
+
+def test_debug_window_never_overlaps():
+    full = {"left": 0, "top": 0, "width": 1920, "height": 1080}
+    second = {"left": 1920, "top": 0, "width": 1920, "height": 1080}
+    assert logic.free_window_position(full, [full]) is None
+    assert logic.free_window_position(full, [full, second])[0] >= 1920
+    small = {"left": 0, "top": 0, "width": 1200, "height": 1080}
+    assert logic.free_window_position(small, [full]) == (1200, 0, 640, 360)
+
+
+def test_config_validation():
+    assert logic.validate_config(config) == []
+    bad = types.SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
+    bad.HP_PIXEL, bad.MOVE_MODE = (1500, 200), "fly"
+    assert len(logic.validate_config(bad)) == 2
+    assert logic.validate_config(config, valid_keys={"space"})
