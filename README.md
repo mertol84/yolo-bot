@@ -32,7 +32,7 @@ Each run creates a folder in `logs/` with `bot.log`, `summary.json` (time per st
 | `logic.py` | Decision logic |
 | `game_input.py` | Window focus and keyboard/mouse output |
 | `session.py` | Logs, screenshots and summary |
-| `capture.py` | Collects screenshots for training |
+| `capture.py` | Collects screenshots for training (double-click `capture.bat`) |
 | `train.py` | Trains the model and installs it in `weights/` |
 | `install_gpu.bat` | Installs NVIDIA GPU support |
 

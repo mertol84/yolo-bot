@@ -95,9 +95,9 @@ To recognize your game's specific art style, enemies, and loot drops, build a sm
 
 ### 1. Capture 100–200 Screenshots
 - Play through different areas, lighting conditions, enemy types, and combat effects.
-- Capture **100–200 PNG or JPG images**. The easiest way is the included script, which saves one every 3 seconds to `dataset/raw/` while you play (`F8` confirms the game window, then pauses; `F9` stops):
+- Capture **100–200 PNG or JPG images**. The easiest way is to double-click **`capture.bat`**, which saves one every 5 seconds to `dataset/raw/` while you play, up to 300 (`F8` confirms the game window, then pauses; `F9` stops). To choose the interval and number yourself, run:
   ```bat
-  venv\Scripts\python.exe capture.py
+  venv\Scripts\python.exe capture.py --interval 3 --count 200
   ```
 - Include **10–15 "empty" screenshots** (walking around with no enemies or loot visible). These negative examples prevent false positives on rocks, torches, or UI elements.
 
